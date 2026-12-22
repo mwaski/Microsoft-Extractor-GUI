@@ -2290,15 +2290,39 @@ function Format-InternetMessageId {
 }
 
 # One quoted comma-separated string: "a@x.com,b@x.com"
+# Encode text as PowerShell data, never as executable syntax. PowerShell also
+# recognizes typographic quotation marks as delimiters; double those too.
+function Format-MegLiteral {
+    param([AllowEmptyString()][string]$Value)
+    return "'" + ($Value -replace "['\u2018\u2019\u201A\u201B]", '$0$0') + "'"
+}
+
+function ConvertTo-MegPositiveInteger {
+    param([string]$Value)
+    $number = 0
+    if (-not [int]::TryParse($Value, [ref]$number) -or $number -le 0) {
+        throw 'Collection numeric parameter must be a positive 32-bit integer.'
+    }
+    return $number.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Format-MegProcessPath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or $Path -match '["\x00-\x1F]' -or $Path.EndsWith('\')) {
+        throw 'Invalid temporary script path.'
+    }
+    return '"' + $Path + '"'
+}
+
 function Format-CommaString {
     param([string[]]$Values)
-    '"' + ($Values -join ',') + '"'
+    Format-MegLiteral ($Values -join ',')
 }
 
 # PowerShell array literal: "a@x.com","b@x.com"
 function Format-PsArray {
     param([string[]]$Values)
-    ($Values | ForEach-Object { '"{0}"' -f $_ }) -join ','
+    ($Values | ForEach-Object { Format-MegLiteral $_ }) -join ','
 }
 
 # How each cmdlet's -UserIds parameter accepts multiple values (verified against
@@ -2393,7 +2417,7 @@ function Get-GlobalFlags {
                 'Array'       { [void]$sb.Append(" -UserIds $(Format-PsArray $users)") }
                 'Single'      {
                     # Multiple users are fanned out per-command by Build-CommandText
-                    if ($users.Count -eq 1) { [void]$sb.Append(" -UserIds `"$($users[0])`"") }
+                    if ($users.Count -eq 1) { [void]$sb.Append(" -UserIds $(Format-MegLiteral ($users[0]))") }
                 }
                 default       { [void]$sb.Append(" -UserIds $(Format-CommaString $users)") }
             }
@@ -2403,17 +2427,17 @@ function Get-GlobalFlags {
         $output = if ($controls.cmbGlobalOutput.SelectedItem) { $controls.cmbGlobalOutput.SelectedItem.Content } else { '' }
         $unsupported = $script:cmdletUnsupportedOutputs[$Cmdlet]
         if ($output -and -not ($unsupported -and ($unsupported -contains $output))) {
-            [void]$sb.Append(" -Output $output")
+            [void]$sb.Append(" -Output $(Format-MegLiteral $output)")
         }
     }
     if ($caps -contains 'Encoding') {
         $encodingRaw = if ($controls.cmbGlobalEncoding.SelectedItem) { $controls.cmbGlobalEncoding.SelectedItem.Content } else { $controls.cmbGlobalEncoding.Text }
         $encoding = @(Split-MultiValue $encodingRaw) | Select-Object -First 1
-        if ($encoding) { [void]$sb.Append(" -Encoding $encoding") }
+        if ($encoding) { [void]$sb.Append(" -Encoding $(Format-MegLiteral $encoding)") }
     }
     if ($caps -contains 'LogLevel') {
         $logLevel = if ($controls.cmbGlobalLogLevel.SelectedItem) { $controls.cmbGlobalLogLevel.SelectedItem.Content } else { '' }
-        if ($logLevel) { [void]$sb.Append(" -LogLevel $logLevel") }
+        if ($logLevel) { [void]$sb.Append(" -LogLevel $(Format-MegLiteral $logLevel)") }
     }
     if ($caps -contains 'MergeOutput' -and $controls.cbGlobalMergeOutput.IsChecked) {
         [void]$sb.Append(' -MergeOutput')
@@ -2430,43 +2454,43 @@ function Get-CmdletOwnFlags {
     switch ($Cmdlet) {
         'Get-UAL' {
             $g = $controls.cmbUalClassicGroup.SelectedItem
-            if ($g -and $g.Content) { [void]$sb.Append(" -Group $($g.Content)") }
+            if ($g -and $g.Content) { [void]$sb.Append(" -Group $(Format-MegLiteral ($g.Content))") }
             $recordTypes = Split-MultiValue $controls.txtUalClassicRecordType.Text
             if ($recordTypes.Count -gt 0)                 { [void]$sb.Append(" -RecordType $(Format-PsArray $recordTypes)") }
             $operations = Split-MultiValue $controls.txtUalClassicOperation.Text -CommaOnly
             if ($operations.Count -gt 0)                  { [void]$sb.Append(" -Operations $(Format-PsArray $operations)") }
-            if ($controls.txtUalClassicIp.Text)           { [void]$sb.Append(" -IPAddresses `"$($controls.txtUalClassicIp.Text)`"") }
-            if ($controls.txtUalClassicObjectIds.Text)    { [void]$sb.Append(" -ObjectIDs `"$($controls.txtUalClassicObjectIds.Text)`"") }
-            if ($controls.txtUalClassicInterval.Text)     { [void]$sb.Append(" -Interval $($controls.txtUalClassicInterval.Text)") }
-            if ($controls.txtUalClassicTargetEvents.Text) { [void]$sb.Append(" -TargetEventsPerWindow $($controls.txtUalClassicTargetEvents.Text)") }
+            if ($controls.txtUalClassicIp.Text)           { [void]$sb.Append(" -IPAddresses $(Format-MegLiteral ($controls.txtUalClassicIp.Text))") }
+            if ($controls.txtUalClassicObjectIds.Text)    { [void]$sb.Append(" -ObjectIDs $(Format-MegLiteral ($controls.txtUalClassicObjectIds.Text))") }
+            if ($controls.txtUalClassicInterval.Text)     { [void]$sb.Append(" -Interval $(ConvertTo-MegPositiveInteger ($controls.txtUalClassicInterval.Text))") }
+            if ($controls.txtUalClassicTargetEvents.Text) { [void]$sb.Append(" -TargetEventsPerWindow $(ConvertTo-MegPositiveInteger ($controls.txtUalClassicTargetEvents.Text))") }
             if ($controls.cbUalClassicAuditDataOnly.IsChecked) { [void]$sb.Append(' -AuditDataOnly') }
         }
         'Get-Email' {
             $imid = Format-InternetMessageId $controls.txtEmailInternetMessageId.Text
-            if ($imid)                                    { [void]$sb.Append(" -InternetMessageId `"$imid`"") }
-            if ($controls.txtEmailInputFile.Text)         { [void]$sb.Append(" -inputFile `"$($controls.txtEmailInputFile.Text)`"") }
+            if ($imid)                                    { [void]$sb.Append(" -InternetMessageId $(Format-MegLiteral $imid)") }
+            if ($controls.txtEmailInputFile.Text)         { [void]$sb.Append(" -inputFile $(Format-MegLiteral ($controls.txtEmailInputFile.Text))") }
             if ($controls.cbEmailAttachment.IsChecked)        { [void]$sb.Append(' -Attachment $true') }
             if ($controls.cbEmailDownloadDuplicates.IsChecked){ [void]$sb.Append(' -DownloadDuplicates $true') }
         }
         'Get-Attachment' {
             $imid = Format-InternetMessageId $controls.txtEmailInternetMessageId.Text
-            if ($imid) { [void]$sb.Append(" -InternetMessageId `"$imid`"") }
+            if ($imid) { [void]$sb.Append(" -InternetMessageId $(Format-MegLiteral $imid)") }
         }
         'Show-Email' {
             $imid = Format-InternetMessageId $controls.txtEmailInternetMessageId.Text
-            if ($imid) { [void]$sb.Append(" -InternetMessageId `"$imid`"") }
+            if ($imid) { [void]$sb.Append(" -InternetMessageId $(Format-MegLiteral $imid)") }
         }
         'Get-Sessions' {
             # Module compares -IP with -eq against ClientIPAddress: single IP only
             $ips = Split-MultiValue $controls.txtMailItemsIp.Text
-            if ($ips.Count -gt 0) { [void]$sb.Append(" -IP `"$($ips[0])`"") }
+            if ($ips.Count -gt 0) { [void]$sb.Append(" -IP $(Format-MegLiteral ($ips[0]))") }
         }
         'Get-MessageIDs' {
             $ips = Split-MultiValue $controls.txtMailItemsIp.Text
-            if ($ips.Count -gt 0)                    { [void]$sb.Append(" -IP `"$($ips[0])`"") }
-            if ($controls.txtMailItemsSessions.Text) { [void]$sb.Append(" -Sessions `"$($controls.txtMailItemsSessions.Text)`"") }
+            if ($ips.Count -gt 0)                    { [void]$sb.Append(" -IP $(Format-MegLiteral ($ips[0]))") }
+            if ($controls.txtMailItemsSessions.Text) { [void]$sb.Append(" -Sessions $(Format-MegLiteral ($controls.txtMailItemsSessions.Text))") }
             $d = $controls.cmbMailItemsDownload.SelectedItem
-            if ($d -and $d.Content) { [void]$sb.Append(" -Download $($d.Content)") }
+            if ($d -and $d.Content) { [void]$sb.Append(" -Download $(Format-MegLiteral ($d.Content))") }
         }
         'Get-GraphEntraSignInLogs' {
             $eventTypes = Split-MultiValue $controls.txtEntraEventTypes.Text
@@ -2482,14 +2506,14 @@ function Get-CmdletOwnFlags {
             if ($controls.cbRolesIncludeEmpty.IsChecked) { [void]$sb.Append(' -IncludeEmptyRoles') }
         }
         'Get-SecureScore' {
-            $c = $controls.cmbSecScoreCategory.SelectedItem; if ($c -and $c.Content) { [void]$sb.Append(" -Category $($c.Content)") }
-            $s = $controls.cmbSecScoreService.SelectedItem;  if ($s -and $s.Content) { [void]$sb.Append(" -Service $($s.Content)") }
-            $f = $controls.cmbSecScoreStatus.SelectedItem;   if ($f -and $f.Content) { [void]$sb.Append(" -StatusFilter $($f.Content)") }
+            $c = $controls.cmbSecScoreCategory.SelectedItem; if ($c -and $c.Content) { [void]$sb.Append(" -Category $(Format-MegLiteral ($c.Content))") }
+            $s = $controls.cmbSecScoreService.SelectedItem;  if ($s -and $s.Content) { [void]$sb.Append(" -Service $(Format-MegLiteral ($s.Content))") }
+            $f = $controls.cmbSecScoreStatus.SelectedItem;   if ($f -and $f.Content) { [void]$sb.Append(" -StatusFilter $(Format-MegLiteral ($f.Content))") }
         }
         'Get-SecurityAlerts' {
-            if ($controls.txtSecAlertId.Text)       { [void]$sb.Append(" -AlertId `"$($controls.txtSecAlertId.Text)`"") }
-            if ($controls.txtSecAlertDaysBack.Text) { [void]$sb.Append(" -DaysBack $($controls.txtSecAlertDaysBack.Text)") }
-            if ($controls.txtSecAlertFilter.Text)   { [void]$sb.Append(" -Filter `"$($controls.txtSecAlertFilter.Text)`"") }
+            if ($controls.txtSecAlertId.Text)       { [void]$sb.Append(" -AlertId $(Format-MegLiteral ($controls.txtSecAlertId.Text))") }
+            if ($controls.txtSecAlertDaysBack.Text) { [void]$sb.Append(" -DaysBack $(ConvertTo-MegPositiveInteger ($controls.txtSecAlertDaysBack.Text))") }
+            if ($controls.txtSecAlertFilter.Text)   { [void]$sb.Append(" -Filter $(Format-MegLiteral ($controls.txtSecAlertFilter.Text))") }
         }
     }
 
@@ -2535,11 +2559,11 @@ function Get-UalOptionFlags {
     )
     foreach ($i in $stringInputs) {
         $val = $controls[$i.Ctl].Text
-        if ($val) { [void]$sb.Append(" -$($i.Param) `"$val`"") }
+        if ($val) { [void]$sb.Append(" -$($i.Param) $(Format-MegLiteral $val)") }
     }
 
     $maxEvents = $controls.txtUalMaxEvents.Text
-    if ($maxEvents) { [void]$sb.Append(" -MaxEventsPerFile $maxEvents") }
+    if ($maxEvents) { [void]$sb.Append(" -MaxEventsPerFile $(ConvertTo-MegPositiveInteger $maxEvents)") }
 
     if ($controls.cbUalSplitFiles.IsChecked) { [void]$sb.Append(' -SplitFiles') }
     if ($controls.cbUalUseV1.IsChecked)      { [void]$sb.Append(' -UseV1') }
@@ -2554,13 +2578,13 @@ function Add-WrappedCmdlet {
         [string]$Line,
         [System.Text.StringBuilder]$PreviewSb
     )
-    $labelEsc = $Label -replace "'", "''"
+    $labelEsc = Format-MegLiteral $Label
     [void]$Sb.AppendLine("try {")
-    [void]$Sb.AppendLine("    Write-Host '[RUN] $labelEsc' -ForegroundColor Cyan")
+    [void]$Sb.AppendLine("    Write-Host ('[RUN] ' + $labelEsc) -ForegroundColor Cyan")
     [void]$Sb.AppendLine("    $Line")
     [void]$Sb.AppendLine("} catch {")
-    [void]$Sb.AppendLine("    `$script:m365Failures += '$labelEsc'")
-    [void]$Sb.AppendLine("    Write-Host ('[ERROR] $labelEsc : ' + `$_.Exception.Message) -ForegroundColor Red")
+    [void]$Sb.AppendLine("    `$script:m365Failures += $labelEsc")
+    [void]$Sb.AppendLine("    Write-Host ('[ERROR] ' + $labelEsc + ' : ' + `$_.Exception.Message) -ForegroundColor Red")
     [void]$Sb.AppendLine("}")
     [void]$Sb.AppendLine("")
 
@@ -2655,6 +2679,21 @@ function Build-CommandText {
         }
     }
 
+    $numericInputs = @()
+    if ($exoSelected -contains 'Get-UAL') {
+        $numericInputs += @{ Label = 'UAL Interval'; Value = $controls.txtUalClassicInterval.Text }
+        $numericInputs += @{ Label = 'UAL TargetEventsPerWindow'; Value = $controls.txtUalClassicTargetEvents.Text }
+    }
+    if ($graphSelected -contains 'Get-SecurityAlerts') {
+        $numericInputs += @{ Label = 'Security alerts DaysBack'; Value = $controls.txtSecAlertDaysBack.Text }
+    }
+    foreach ($entry in $numericInputs) {
+        if ($entry.Value) {
+            try { $null = ConvertTo-MegPositiveInteger $entry.Value }
+            catch { $errs += "$($entry.Label): enter a positive integer." }
+        }
+    }
+
     $controls.txtErrors.Text = ($errs -join [Environment]::NewLine)
     if ($errs.Count -gt 0) {
         $controls.txtWarnings.Text = ($warns -join [Environment]::NewLine)
@@ -2667,7 +2706,7 @@ function Build-CommandText {
     $exoPreviewSb   = New-Object System.Text.StringBuilder
 
     if ($graphSelected.Count -gt 0 -or $ualRange) {
-        $connectLine = "Connect-MgGraph -ClientId `"$appId`" -TenantId `"$tenantId`" -CertificateThumbprint `"$thumbprint`" -NoWelcome"
+        $connectLine = "Connect-MgGraph -ClientId $(Format-MegLiteral $appId) -TenantId $(Format-MegLiteral $tenantId) -CertificateThumbprint $(Format-MegLiteral $thumbprint) -NoWelcome"
         [void]$graphSb.AppendLine($connectLine)
         [void]$graphSb.AppendLine('')
         [void]$graphPreviewSb.AppendLine($connectLine)
@@ -2681,7 +2720,7 @@ function Build-CommandText {
                 # Module only accepts one user for this cmdlet - emit one command per user
                 $gNoUser = Get-GlobalFlags -Cmdlet $cmd -SkipCaps 'UserIds'
                 foreach ($u in $userList) {
-                    Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds `"$u`"$gNoUser$own"
+                    Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds $(Format-MegLiteral $u)$gNoUser$own"
                 }
             }
             else {
@@ -2709,9 +2748,9 @@ function Build-CommandText {
                 [void]$graphPreviewSb.AppendLine('')
             }
 
-            $startArg = if ($ualRange.IsExpr) { $ualRange.Start } else { "`"$($ualRange.Start)`"" }
+            $startArg = if ($ualRange.IsExpr) { $ualRange.Start } else { "$(Format-MegLiteral ($ualRange.Start))" }
             $ualLine  = "Get-UALGraph -SearchName SearchName-UAL-$($ualRange.Label) -StartDate $startArg"
-            if ($ualRange.End) { $ualLine += " -EndDate `"$($ualRange.End)`"" }
+            if ($ualRange.End) { $ualLine += " -EndDate $(Format-MegLiteral ($ualRange.End))" }
             $ualLine += $globalFlag + $ualFlags + $opsTail
             Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label "Get-UALGraph $($ualRange.Label)" -Line $ualLine
         }
@@ -2722,7 +2761,7 @@ function Build-CommandText {
     }
 
     if ($exoSelected.Count -gt 0) {
-        $exoConnect = "Connect-ExchangeOnline -CertificateThumbprint `"$thumbprint`" -AppId `"$appId`" -Organization `"$domain`""
+        $exoConnect = "Connect-ExchangeOnline -CertificateThumbprint $(Format-MegLiteral $thumbprint) -AppId $(Format-MegLiteral $appId) -Organization $(Format-MegLiteral $domain)"
         [void]$exoSb.AppendLine($exoConnect)
         [void]$exoSb.AppendLine('')
         [void]$exoPreviewSb.AppendLine($exoConnect)
@@ -2739,7 +2778,7 @@ function Build-CommandText {
                 # Module only accepts one user for this cmdlet - emit one command per user
                 $gNoUser = Get-GlobalFlags -Cmdlet $cmd -SkipCaps 'UserIds'
                 foreach ($u in $userList) {
-                    Add-WrappedCmdlet -Sb $exoSb -PreviewSb $exoPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds `"$u`"$gNoUser$own$dateTail"
+                    Add-WrappedCmdlet -Sb $exoSb -PreviewSb $exoPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds $(Format-MegLiteral $u)$gNoUser$own$dateTail"
                 }
             }
             else {
@@ -2784,8 +2823,8 @@ function Wrap-WithStaging {
     $idx = $controls.cmbTenant.SelectedIndex
     if ($idx -lt 0) { return $Body }
     $tenantDir     = Join-Path $ConfigRoot $script:tenantConfigs[$idx].FolderName
-    $tenantDirLit  = $tenantDir.Replace("'", "''")
-    $outputRootLit = $controls.txtOutputDir.Text.Replace("'", "''")
+    $tenantDirLit  = Format-MegLiteral $tenantDir
+    $outputRootLit = Format-MegLiteral $controls.txtOutputDir.Text
     if (-not $RunStamp) { $RunStamp = Get-Date -Format 'yyyyMMdd_HHmmss' }
 
     $modules = if ($Phase -eq 'Graph') {
@@ -2807,9 +2846,9 @@ function Wrap-WithStaging {
     [void]$sb.AppendLine("foreach (`$m in $moduleList) {")
     [void]$sb.AppendLine("    try { Import-Module `$m -ErrorAction Stop } catch { Write-Host `"[ERROR] Could not import `$m : `$(`$_.Exception.Message)`" -ForegroundColor Red; throw }")
     [void]$sb.AppendLine("}")
-    [void]$sb.AppendLine("`$runStamp   = '$RunStamp'")
-    [void]$sb.AppendLine("`$tenantDir  = '$tenantDirLit'")
-    [void]$sb.AppendLine("`$outputRoot = '$outputRootLit'")
+    [void]$sb.AppendLine("`$runStamp   = $(Format-MegLiteral $RunStamp)")
+    [void]$sb.AppendLine("`$tenantDir  = $tenantDirLit")
+    [void]$sb.AppendLine("`$outputRoot = $outputRootLit")
     [void]$sb.AppendLine("`$stagingDir = Join-Path `$tenantDir ('_staging\' + `$runStamp + '_$Phase')")
     [void]$sb.AppendLine("`$finalDir   = Join-Path `$outputRoot (`$runStamp + '\$Phase')")
     [void]$sb.AppendLine("if (Test-Path -LiteralPath `$stagingDir -ErrorAction Stop) { throw `"Staging directory already exists: `$stagingDir`" }")
@@ -3446,14 +3485,14 @@ $controls.btnExecute.Add_Click({
         }
         $tempGraph = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                      "M365_GUI_Graph_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -Path $tempGraph -Value (Wrap-WithStaging -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
-        Start-Process $graphPsExe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempGraph) -ErrorAction Stop
+        Set-Content -LiteralPath $tempGraph -Value (Wrap-WithStaging -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Start-Process $graphPsExe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempGraph)) -ErrorAction Stop
     }
     if ($script:lastBuildResult.Exo) {
         $tempExo = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                    "M365_GUI_EXO_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -Path $tempExo -Value (Wrap-WithStaging -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
-        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempExo) -ErrorAction Stop
+        Set-Content -LiteralPath $tempExo -Value (Wrap-WithStaging -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempExo)) -ErrorAction Stop
     }
     } catch {
         $controls.txtErrors.Text = "Collection launch failed (a prior phase may already be running): $($_.Exception.Message)"
@@ -3463,9 +3502,9 @@ $controls.btnExecute.Add_Click({
 $controls.btnInstall.Add_Click({
     try {
         $tempScript = Join-Path $env:TEMP ("M365_App_Install_{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
-        Set-Content -Path $tempScript -Value $installerScriptText -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $tempScript -Value $installerScriptText -Encoding UTF8 -ErrorAction Stop
 
-        $argList = @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempScript,
+        $argList = @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempScript),
                      '-ConfigRoot',('"{0}"' -f $ConfigRoot.TrimEnd('\')))
         if ($NewCert) { $argList += '-NewCert' }
 
@@ -3489,6 +3528,12 @@ $controls.btnUninstall.Add_Click({
         $controls.txtErrors.Text = 'Selected tenant is missing AppId / TenantId / CertificateThumbprint in its config.'
         return
     }
+    $parsedApp = [guid]::Empty
+    $parsedTenant = [guid]::Empty
+    if (-not [guid]::TryParse($t.AppId, [ref]$parsedApp) -or -not [guid]::TryParse($t.TenantId, [ref]$parsedTenant) -or $t.CertificateThumbprint -notmatch '\A[0-9A-Fa-f]{40}\z') {
+        $controls.txtErrors.Text = 'Selected tenant has invalid application ID, tenant ID or certificate thumbprint.'
+        return
+    }
     $tenantFolder = Join-Path $ConfigRoot $t.FolderName
     $domainLabel  = if ($t.PrimaryDomain) { $t.PrimaryDomain } else { $t.FolderName }
 
@@ -3499,15 +3544,15 @@ $controls.btnUninstall.Add_Click({
         [System.Windows.MessageBoxImage]::Warning)
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
-    $appIdLit        = $t.AppId.Replace("'", "''")
-    $tenantIdLit     = $t.TenantId.Replace("'", "''")
+    $appIdLit        = $parsedApp.ToString()
+    $tenantIdLit     = $parsedTenant.ToString()
     $thumbLit        = $t.CertificateThumbprint.Replace("'", "''")
-    $domainLit       = $domainLabel.Replace("'", "''")
+    $domainLit       = Format-MegLiteral "Uninstall M365 App - tenant $domainLabel"
 
     $uninstallScript = @"
 `$ErrorActionPreference = 'Continue'
 Write-Host '============================================================'
-Write-Host 'Uninstall M365 App - tenant $domainLit'
+Write-Host $domainLit
 Write-Host '============================================================'
 
 try {
@@ -3575,8 +3620,8 @@ Read-Host 'Press Enter to close'
 
     try {
         $tempScript = Join-Path $env:TEMP ("M365_App_Uninstall_{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
-        Set-Content -Path $tempScript -Value $uninstallScript -Encoding UTF8 -ErrorAction Stop
-        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempScript) -ErrorAction Stop
+        Set-Content -LiteralPath $tempScript -Value $uninstallScript -Encoding UTF8 -ErrorAction Stop
+        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempScript)) -ErrorAction Stop
         $controls.txtErrors.Text = ''
         Set-Status "Uninstall launched for '$domainLabel'. Click Refresh when it finishes."
     }
