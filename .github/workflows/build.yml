@@ -43,46 +43,15 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $source = Get-Content '.\Microsoft_Extractor_GUI.ps1' -Raw
-          $matchesFound = [regex]::Matches($source, '(?m)^\$script:MegVersion = ''(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)''\r?
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Install-PackageProvider -Name NuGet -Force -Scope CurrentUser
-          Install-Module -Name ps2exe -RequiredVersion 1.0.17 -Scope CurrentUser -Force -AllowClobber
-
-      - name: Build Windows x64 executable
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Import-Module ps2exe -RequiredVersion 1.0.17
-          New-Item -ItemType Directory -Path build -Force | Out-Null
-          # Keep console support: the script already hides its own console
-          # and supports -ShowConsole. noConsole can turn output into dialogs.
-          Invoke-PS2EXE -InputFile '.\Microsoft_Extractor_GUI.ps1' -OutputFile ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -x64 -STA -version $env:MEG_VERSION -title 'Microsoft Extractor GUI' -product 'M.E.G.' -description 'Microsoft 365 Forensic Collection Tool' -ErrorAction Stop
-          $exe = Get-Item ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -ErrorAction Stop
-          if ($exe.Length -eq 0) { throw 'Empty executable.' }
-          if ($exe.VersionInfo.FileVersion -ne "$env:MEG_VERSION.0" -and $exe.VersionInfo.FileVersion -ne $env:MEG_VERSION) { throw "Unexpected file version: $($exe.VersionInfo.FileVersion)" }
-
-      - name: Generate SHA-256 checksum
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $hash = Get-FileHash ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -Algorithm SHA256
-          "$($hash.Hash.ToLowerInvariant())  MEG-v$env:MEG_VERSION-win-x64.exe" | Out-File '.\build\SHA256SUMS.txt' -Encoding ascii
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MEG-v${{ steps.version.outputs.version }}-Windows-x64
-          path: build/
-          retention-days: 30
-          if-no-files-found: error
-)
+          $matchesFound = [regex]::Matches($source, '(?m)^\$script:MegVersion = ''(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)''\r?$')
           if ($matchesFound.Count -ne 1) { throw 'Expected exactly one application version (major.minor.patch).' }
           $version = $matchesFound[0].Value.Split("'")[1]
           if (@($version.Split('.') | Where-Object { [uint64]$_ -gt 65535 }).Count -gt 0) { throw 'Version exceeds Windows file version limits.' }
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
             throw "Tag must match application version: v$version"
           }
-          "version=$version" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          "MEG_VERSION=$version" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version" + [Environment]::NewLine)
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "MEG_VERSION=$version" + [Environment]::NewLine)
 
       - name: Install pinned PS2EXE
         run: |
@@ -97,9 +66,11 @@ jobs:
           New-Item -ItemType Directory -Path build -Force | Out-Null
           # Keep console support: the script already hides its own console
           # and supports -ShowConsole. noConsole can turn output into dialogs.
-          Invoke-PS2EXE -InputFile '.\Microsoft_Extractor_GUI.ps1' -OutputFile ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -x64 -STA -title 'Microsoft Extractor GUI' -product 'M.E.G.' -description 'Microsoft 365 Forensic Collection Tool' -ErrorAction Stop
+          Invoke-PS2EXE -InputFile '.\Microsoft_Extractor_GUI.ps1' -OutputFile ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -x64 -STA -version "$env:MEG_VERSION.0" -title 'Microsoft Extractor GUI' -product 'M.E.G.' -description 'Microsoft 365 Forensic Collection Tool' -ErrorAction Stop
           $exe = Get-Item ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -ErrorAction Stop
           if ($exe.Length -eq 0) { throw 'Empty executable.' }
+          $actualVersion = '{0}.{1}.{2}.{3}' -f $exe.VersionInfo.FileMajorPart, $exe.VersionInfo.FileMinorPart, $exe.VersionInfo.FileBuildPart, $exe.VersionInfo.FilePrivatePart
+          if ($actualVersion -ne "$env:MEG_VERSION.0") { throw "Unexpected file version: $actualVersion" }
 
       - name: Generate SHA-256 checksum
         run: |
@@ -110,14 +81,29 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MEG-Windows-x64
+          name: MEG-v${{ steps.version.outputs.version }}-Windows-x64
           path: build/
           retention-days: 30
           if-no-files-found: error
 
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@v4
+        with:
+          name: MEG-v${{ needs.build.outputs.version }}-Windows-x64
+          path: release
+
+      - name: Verify downloaded checksum
+        working-directory: release
+        run: sha256sum -c SHA256SUMS.txt
+
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    needs: [build, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
