@@ -531,7 +531,7 @@ Function Test-MegPermissionReadback {
     }
     $extra = @()
     if ($assignmentsOK) {
-        $extra = @($assignments | Where-Object { $resolvedIds.ContainsKey($_.resourceId) -and -not $expectedKeys.ContainsKey("$($_.resourceId)/$($_.appRoleId)") } | Select-Object resourceId,appRoleId)
+        $extra = @($assignments | Where-Object { $resolvedIds.ContainsKey($_.resourceId) -and -not $expectedKeys.ContainsKey("$($_.resourceId)/$($_.appRoleId)") } | ForEach-Object { [pscustomobject]@{ resourceId = [string]$_.resourceId; appRoleId = [string]$_.appRoleId } })
     }
     if ($identityOK) {
         try {
