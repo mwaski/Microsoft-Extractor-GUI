@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs','Add-WrappedCmdlet','Wrap-WithStaging'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs','Add-WrappedCmdlet','Wrap-WithStaging','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlags'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -113,11 +113,11 @@ Describe 'Collection input formatting' {
     }
 
     It 'formats comma-string parameters' {
-        Format-CommaString @('alice','bob') | Should -Be '"alice,bob"'
+        Format-CommaString @('alice','bob') | Should -Be "'alice,bob'"
     }
 
     It 'formats array parameters' {
-        Format-PsArray @('alice','bob') | Should -Be '"alice","bob"'
+        Format-PsArray @('alice','bob') | Should -Be "'alice','bob'"
     }
 }
 
@@ -441,5 +441,128 @@ Describe 'Read-only permission verification' {
         $report = Test-MegPermissionReadback @arguments
         @($report.ExtraAssignments).Count | Should -Be 1
         $report.ExtraAssignments[0].appRoleId | Should -Be $unexpected.appRoleId
+    }
+}
+
+Describe 'Generated command safety' {
+    It 'round trips literal text without evaluating expressions' {
+        $value = 'a"; $($script:megCanary = 1); ''b' + [char]0x2019 + 'c'
+        $script:megCanary = 0
+        $actual = & ([scriptblock]::Create('Write-Output ' + (Format-MegLiteral $value)))
+        $actual | Should -BeExactly $value
+        $script:megCanary | Should -Be 0
+    }
+
+    It 'round trips array and comma-string values with special characters' {
+        $values = @('a$($script:megCanary = 1)', "O'Brien")
+        $script:megCanary = 0
+        $actual = & ([scriptblock]::Create('Write-Output (' + (Format-PsArray $values) + ')'))
+        $actual.Count | Should -Be 2
+        $actual[0] | Should -BeExactly $values[0]
+        $actual[1] | Should -BeExactly $values[1]
+        $joined = & ([scriptblock]::Create('Write-Output ' + (Format-CommaString $values)))
+        $joined | Should -BeExactly ($values -join ',')
+        $script:megCanary | Should -Be 0
+    }
+
+    It 'generates a literal security alert filter' {
+        $value = 'x"; $($script:megCanary = 1); ''' 
+        $controls = @{ txtSecAlertId = @{ Text = '' }; txtSecAlertDaysBack = @{ Text = '7' }; txtSecAlertFilter = @{ Text = $value } }
+        $script:megCanary = 0
+        function Read-SyntheticAlert { param([int]$DaysBack, [string]$Filter) "$DaysBack|$Filter" }
+        $actual = & ([scriptblock]::Create('Read-SyntheticAlert' + (Get-CmdletOwnFlags -Cmdlet 'Get-SecurityAlerts')))
+        $actual | Should -BeExactly "7|$value"
+        $script:megCanary | Should -Be 0
+    }
+
+    It 'validates numeric input without accepting expressions or overflow' {
+        ConvertTo-MegPositiveInteger ' 007 ' | Should -BeExactly '7'
+        foreach ($bad in '0','-1','1.5','2147483648','1; Write-Output bad','$(1)') {
+            { ConvertTo-MegPositiveInteger $bad } | Should -Throw
+        }
+    }
+
+    It 'quotes Windows temporary paths containing spaces' {
+        Format-MegProcessPath 'C:\Some Folder\test.ps1' | Should -BeExactly '"C:\Some Folder\test.ps1"'
+        { Format-MegProcessPath 'C:\bad"path.ps1' } | Should -Throw
+    }
+}
+
+Describe 'Installer diagnostic and certificate safeguards' {
+    BeforeAll {
+        $literal = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        $script:megInstallerText = $literal.Value
+        $tokens = $null
+        $errors = $null
+        $parsed = [System.Management.Automation.Language.Parser]::ParseInput($literal.Value, [ref]$tokens, [ref]$errors)
+        if ($errors.Count) { throw 'Installer parse failure' }
+        foreach ($name in 'Protect-MegLogText','Test-MegCertificateReadback','Add-CertificateViaPatchReconstruction') {
+            $node = $parsed.Find({
+                param($n)
+                $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
+            }, $false)
+            if (-not $node) { throw "Missing helper $name" }
+            . ([scriptblock]::Create($node.Extent.Text))
+        }
+    }
+
+    It 'redacts credential-bearing diagnostics and retains ordinary diagnostics' {
+        foreach ($secret in 'Authorization: Bearer fake-token','{"client_secret":"fake-value"}','refresh_token=example','proof: example','-----BEGIN PRIVATE KEY-----','eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.signature') {
+            Protect-MegLogText $secret | Should -BeExactly '[REDACTED: credential-bearing diagnostic]'
+        }
+        Protect-MegLogText 'Graph request denied: HTTP 403' | Should -BeExactly 'Graph request denied: HTTP 403'
+    }
+
+    It 'flattens multiline diagnostic messages' {
+        Protect-MegLogText ("first" + [char]13 + [char]10 + "second") | Should -BeExactly 'first  second'
+    }
+
+    BeforeEach {
+        $applicationId = '00000000-0000-0000-0000-000000000002'
+        $objectId = '00000000-0000-0000-0000-000000000003'
+        $now = [datetime]::Parse('2026-12-22T12:00:00Z').ToUniversalTime()
+        $publicBytes = [byte[]]@(1,2,3,4)
+        $credential = @{ keyId = 'new-key'; type = 'AsymmetricX509Cert'; usage = 'Verify'; key = [Convert]::ToBase64String($publicBytes); startDateTime = '2026-12-21T12:00:00Z'; endDateTime = '2027-01-21T12:00:00Z' }
+        $script:megCertResponse = @{ id = $objectId; appId = $applicationId; keyCredentials = @($credential, @{ keyId = 'old-key'; type = 'AsymmetricX509Cert'; usage = 'Verify'; key = 'AQ==' }) }
+        $argsCert = @{ ApplicationObjectId = $objectId; ApplicationId = $applicationId; PublicBytes = $publicBytes; Now = $now; Endpoint = 'https://graph.microsoft.com'; PreserveKeyIds = @('old-key'); ReadRequest = { param($Uri) $script:megCertResponse } }
+    }
+
+    It 'verifies exact active public certificate bytes and preserved old key' {
+        Test-MegCertificateReadback @argsCert | Should -BeTrue
+    }
+
+    It 'rejects missing or mismatched public certificate bytes' {
+        $credential.key = 'BQY='
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+    }
+
+    It 'rejects expired certificates' {
+        $credential.endDateTime = '2026-12-22T11:00:00Z'
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+    }
+
+    It 'rejects missing preserved credentials' {
+        $script:megCertResponse.keyCredentials = @($credential)
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+    }
+
+    It 'rejects wrong application identity and read failures' {
+        $script:megCertResponse.appId = 'wrong'
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+        $argsCert.ReadRequest = { throw 'Synthetic Graph error' }
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+    }
+
+    It 'refuses unsafe fallback reconstruction' {
+        { Add-CertificateViaPatchReconstruction } | Should -Throw '*existing certificate credentials must be preserved*'
+    }
+
+    It 'requires certificate verification before configuration is saved' {
+        $script:megInstallerText.IndexOf('if (-not (Test-MegCertificateReadback -ApplicationObjectId') | Should -BeGreaterThan 0
+        $script:megInstallerText.IndexOf('if (-not (Test-MegCertificateReadback -ApplicationObjectId') | Should -BeLessThan $script:megInstallerText.IndexOf('Set-Content -LiteralPath $configFilePath')
+        $script:megInstallerText | Should -Match 'Type REPLACE to confirm'
     }
 }
