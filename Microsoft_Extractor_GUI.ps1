@@ -2037,7 +2037,7 @@ function Get-TenantConfigs {
         $cfg = Join-Path $_.FullName 'Config\m365Config.json'
         if (Test-Path -Path $cfg) {
             try {
-                $json = Get-Content -Path $cfg -Raw | ConvertFrom-Json
+                $json = Get-Content -LiteralPath $cfg -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
                 $required = 'AppId','TenantId','CertificateThumbprint','PrimaryDomain'
                 $missing  = $required | Where-Object { -not $json.PSObject.Properties[$_] }
                 $result += [pscustomobject]@{
