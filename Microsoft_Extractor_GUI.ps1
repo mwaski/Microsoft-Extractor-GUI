@@ -170,6 +170,15 @@ catch {
 # ----------------------------------------
 $baseOutputDir = $ConfigRoot
 
+Function Protect-MegLogText {
+    param([string]$Message)
+    if ([string]::IsNullOrEmpty($Message)) { return '' }
+    if ($Message -match '(?i)\b(?:authorization\s*[:=]|bearer\s+\S|(?:access[_ -]?token|refresh[_ -]?token|id[_ -]?token|client[_ -]?secret|client[_ -]?assertion|password|proof)\s*["'']?\s*[:=]|-----BEGIN [^-]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)') {
+        return '[REDACTED: credential-bearing diagnostic]'
+    }
+    return ($Message -replace '[\x00-\x1F\x7F\u0085\u2028\u2029]', ' ')
+}
+
 Function Write-Log {
     param (
         [string]$Message,
@@ -177,7 +186,7 @@ Function Write-Log {
     )
 
     $timestamp = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-    $logEntry = "$timestamp [$Level] $Message"
+    $logEntry = "$timestamp [$Level] $(Protect-MegLogText $Message)"
 
     switch ($Level) {
         "INFO" { Write-Host $logEntry -ForegroundColor Green }
@@ -658,7 +667,7 @@ Function Grant-AdminConsent {
                 }
                 $codeSuffix = if ($errCode) { " [$errCode]" } else { '' }
                 Write-Log "Failed to grant $($target.ResourceLabel) appRole $($target.AppRoleId)$codeSuffix : $msg" -Level "WARNING"
-                if ($detail) { Write-Log "  Detail: $detail" -Level "WARNING" }
+                if ($detail) { Write-Log "Raw Graph response omitted for credential protection." -Level "WARNING" }
             }
         }
     }
@@ -728,8 +737,7 @@ Function New-M365Application {
         Write-Log "Failed to register application! Error: $($_.Exception.Message)" -Level "ERROR"
 
         if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-            Write-Log "Raw ErrorDetails.Message:" -Level "ERROR"
-            Write-Log "$($_.ErrorDetails.Message)" -Level "ERROR"
+            Write-Log "Raw Graph response omitted for credential protection." -Level "ERROR"
 
             try {
                 $parsedError = $_.ErrorDetails.Message | ConvertFrom-Json
@@ -838,7 +846,7 @@ catch {
     return
 }
 
-$certFilename = "$appName-$PrimaryDomain.cer"
+$certFilename = "$appName-$PrimaryDomain-$($cert.Thumbprint).cer"
 $certPath = Join-Path -Path $configDir -ChildPath $certFilename
 
 Write-Log "Exporting the certificate to: $certPath"
@@ -869,136 +877,55 @@ Function Add-CertificateViaAddKey {
 
     $addKeyResult = Invoke-MgGraphRequest -Method POST -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)/addKey" `
         -Body $addKeyBodyJson `
-        -ContentType "application/json"
+        -ContentType "application/json" -ErrorAction Stop
 
     Write-Log "New certificate added successfully alongside existing certificates!" -Level "INFO"
     Write-Log "Added certificate key ID: $($addKeyResult.keyId)" -Level "INFO"
 }
 
 Function Add-CertificateViaPatchReconstruction {
-    try {
-        $currentApp = Invoke-MgGraphRequest -Method GET -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)"
+    throw 'Automatic reconstruction refused: existing certificate credentials must be preserved. Use an authorized manual add or explicit replacement workflow.'
+}
 
-        $reconstructedCerts = @()
-        $skippedCerts = 0
-
-        foreach ($existingCert in $currentApp.keyCredentials) {
-            $localCert = $null
-            try {
-                $localCerts = Get-ChildItem -Path "Cert:\CurrentUser\My" -ErrorAction SilentlyContinue
-                foreach ($c in $localCerts) {
-                    $certData = [System.Convert]::ToBase64String($c.RawData)
-                    if ($existingCert.key -and $existingCert.key -eq $certData) {
-                        $localCert = $c
-                        break
-                    }
-
-                    if ($existingCert.displayName -and $c.Thumbprint -and $existingCert.displayName.Contains($c.Thumbprint.Substring(0, 8))) {
-                        $localCert = $c
-                        break
-                    }
-                }
-            }
-            catch {
-                Write-Log "Error searching local certificates: $($_.Exception.Message)" -Level "INFO"
-            }
-
-            if ($localCert) {
-                $reconstructedCerts += @{
-                    type          = "AsymmetricX509Cert"
-                    usage         = "Verify"
-                    key           = [System.Convert]::ToBase64String($localCert.RawData)
-                    displayName   = $existingCert.displayName
-                    startDateTime = $localCert.NotBefore.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    endDateTime   = $localCert.NotAfter.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-                }
-            }
-            elseif ($existingCert.key -and -not [string]::IsNullOrEmpty($existingCert.key)) {
-                $preservedCert = @{
-                    type        = $existingCert.type
-                    usage       = $existingCert.usage
-                    key         = $existingCert.key
-                    displayName = $existingCert.displayName
-                }
-
-                if ($existingCert.startDateTime) {
-                    try {
-                        $preservedCert.startDateTime = ([DateTime]::Parse($existingCert.startDateTime)).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    }
-                    catch {
-                        $preservedCert.startDateTime = $existingCert.startDateTime
-                    }
-                }
-
-                if ($existingCert.endDateTime) {
-                    try {
-                        $preservedCert.endDateTime = ([DateTime]::Parse($existingCert.endDateTime)).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    }
-                    catch {
-                        $preservedCert.endDateTime = $existingCert.endDateTime
-                    }
-                }
-
-                $reconstructedCerts += $preservedCert
-            }
-            else {
-                Write-Log "Cannot reconstruct certificate '$($existingCert.displayName)' - no key data and not found locally" -Level "WARNING"
-                $skippedCerts++
-            }
-        }
-
-        $reconstructedCerts += $newCertificate
-
-        $successRate = if ($currentApp.keyCredentials.Count -gt 0) {
-            ($reconstructedCerts.Count - 1) / $currentApp.keyCredentials.Count
-        }
-        else {
-            1.0
-        }
-
-        if ($skippedCerts -eq 0 -or $successRate -ge 0.8) {
-            $keyCredentialBody = @{
-                keyCredentials = $reconstructedCerts
-            } | ConvertTo-Json -Depth 4
-
-            Invoke-MgGraphRequest -Method PATCH -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)" `
-                -Body $keyCredentialBody `
-                -ContentType "application/json"
-
-            Write-Log "SUCCESS: Certificate added using enhanced PATCH method!" -Level "INFO"
-            if ($skippedCerts -gt 0) {
-                Write-Log "Note: $skippedCerts certificate(s) could not be preserved and were removed." -Level "WARNING"
-            }
-        }
-        else {
-            Write-Log "Reconstruction success rate too low ($([int]($successRate * 100))%). Cannot safely preserve existing certificates." -Level "WARNING"
-            Write-Log "IMPORTANT: Automatic certificate addition skipped to preserve existing certificates." -Level "WARNING"
-            Write-Log "Certificate file location: $certPath" -Level "INFO"
-            Write-Log "" -Level "INFO"
-            Write-Log "MANUAL CERTIFICATE ADDITION REQUIRED:" -Level "INFO"
-            Write-Log "- Open Azure Portal > Azure Active Directory > App registrations" -Level "INFO"
-            Write-Log "- Find '$appName' application" -Level "INFO"
-            Write-Log "- Go to 'Certificates & secrets'" -Level "INFO"
-            Write-Log "- Upload the certificate file: $certPath" -Level "INFO"
-            Write-Log "" -Level "INFO"
-            Write-Log "ALTERNATIVE: Use -NewCert parameter to replace all existing certificates" -Level "INFO"
-            Write-Log "The application can continue to use existing certificates for now." -Level "INFO"
-        }
+Function Test-MegCertificateReadback {
+    param(
+        [guid]$ApplicationObjectId,
+        [guid]$ApplicationId,
+        [byte[]]$PublicBytes,
+        [datetime]$Now = [datetime]::UtcNow,
+        [object[]]$PreserveKeyIds = @(),
+        [string]$Endpoint,
+        [scriptblock]$ReadRequest = { param($Uri) Invoke-MgGraphRequest -Method GET -Uri $Uri -ErrorAction Stop }
+    )
+    $app = & $ReadRequest "$Endpoint/v1.0/applications/$($ApplicationObjectId)?%24select=id,appId,keyCredentials"
+    if ($app.id -ne $ApplicationObjectId.ToString() -or $app.appId -ne $ApplicationId.ToString() -or $null -eq $app.keyCredentials) {
+        throw 'Certificate read-back application identity or credentials unavailable.'
     }
-    catch {
-        Write-Log "Enhanced PATCH method failed: $($_.Exception.Message)" -Level "ERROR"
-        if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-            Write-Log "PATCH error details: $($_.ErrorDetails.Message)" -Level "ERROR"
-        }
-        Write-Log "Certificate addition failed. Manual addition required." -Level "WARNING"
-        Write-Log "Certificate file location: $certPath" -Level "INFO"
+    foreach ($keyId in $PreserveKeyIds) {
+        if (-not @($app.keyCredentials | Where-Object { $_.keyId -eq $keyId }).Count) { throw 'Previously registered certificate missing after upload.' }
     }
+    $encoded = [Convert]::ToBase64String($PublicBytes)
+    $matchingCredentials = @($app.keyCredentials | Where-Object {
+        $_.type -eq 'AsymmetricX509Cert' -and $_.usage -eq 'Verify' -and $_.key -ceq $encoded -and
+        $_.keyId -and $_.startDateTime -and $_.endDateTime -and
+        ([datetimeoffset]$_.startDateTime).UtcDateTime -le $Now.ToUniversalTime() -and
+        ([datetimeoffset]$_.endDateTime).UtcDateTime -gt $Now.ToUniversalTime()
+    })
+    if ($matchingCredentials.Count -ne 1) { throw 'Expected active certificate was not uniquely verified by public certificate bytes.' }
+    return $true
 }
 
 Write-Log "Uploading certificate to Azure AD application..."
 try {
     $certBytes = [System.IO.File]::ReadAllBytes($certPath)
     $certificateValue = [System.Convert]::ToBase64String($certBytes)
+    if (-not $cert.HasPrivateKey -or $certificateValue -cne [Convert]::ToBase64String($cert.RawData)) { throw "Local certificate export does not match the private-key certificate." }
+    $beforeUpload = Invoke-MgGraphRequest -Method GET -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)?%24select=id,appId,keyCredentials" -ErrorAction Stop
+    if ($beforeUpload.id -ne $appDetails.Id -or $beforeUpload.appId -ne $ApplicationId -or $null -eq $beforeUpload.keyCredentials) { throw "Cannot verify existing certificate inventory." }
+    $preserveKeyIds = @()
+    if (-not $NewCert) {
+        $preserveKeyIds = @($beforeUpload.keyCredentials | ForEach-Object { if (-not $_.keyId) { throw "Existing certificate ID unavailable." }; $_.keyId })
+    }
 
     $certStart = $cert.NotBefore.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     $certEnd = $cert.NotAfter.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
@@ -1015,6 +942,7 @@ try {
     if ($NewCert) {
         Write-Log "NEW CERT MODE: Replacing existing certificates with new certificate..." -Level "INFO"
         Write-Log "This will overwrite any existing certificates in the Azure AD application." -Level "WARNING"
+        if ((Read-Host "Type REPLACE to confirm removal of all existing application certificates") -cne "REPLACE") { throw "Certificate replacement cancelled." }
 
         $keyCredentialBody = @{
             keyCredentials = @($newCertificate)
@@ -1023,7 +951,7 @@ try {
         try {
             Invoke-MgGraphRequest -Method PATCH -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)" `
                 -Body $keyCredentialBody `
-                -ContentType "application/json"
+                -ContentType "application/json" -ErrorAction Stop
 
             Write-Log "Certificate uploaded successfully! Existing certificates have been replaced." -Level "INFO"
             Write-Log "Certificate display name: $($newCertificate.displayName)" -Level "INFO"
@@ -1031,14 +959,15 @@ try {
         catch {
             Write-Log "Failed to upload certificate: $($_.Exception.Message)" -Level "ERROR"
             if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-                Write-Log "Error details: $($_.ErrorDetails.Message)" -Level "ERROR"
+                Write-Log "Raw Graph response omitted for credential protection." -Level "ERROR"
             }
             Write-Log "Certificate upload failed. You may need to manually add the certificate." -Level "WARNING"
+            throw
         }
     }
     else {
         Write-Log "Retrieving existing certificates from application..."
-        $existingApp = Invoke-MgGraphRequest -Method GET -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)"
+        $existingApp = $beforeUpload
 
         if ($existingApp.keyCredentials -and $existingApp.keyCredentials.Count -gt 0) {
             Write-Log "Found $($existingApp.keyCredentials.Count) existing certificate(s) in Azure AD application."
@@ -1114,7 +1043,7 @@ try {
                     catch {
                         Write-Log "AddKey method with proof-of-possession failed: $($_.Exception.Message)" -Level "WARNING"
                         if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-                            Write-Log "AddKey error details: $($_.ErrorDetails.Message)" -Level "WARNING"
+                            Write-Log "Raw Graph response omitted for credential protection." -Level "WARNING"
                         }
 
                         try {
@@ -1152,18 +1081,20 @@ try {
 
             Invoke-MgGraphRequest -Method PATCH -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)" `
                 -Body $keyCredentialBody `
-                -ContentType "application/json"
+                -ContentType "application/json" -ErrorAction Stop
 
             Write-Log "Certificate uploaded successfully!" -Level "INFO"
         }
     }
 
+    if (-not (Test-MegCertificateReadback -ApplicationObjectId $appDetails.Id -ApplicationId $ApplicationId -PublicBytes $certBytes -PreserveKeyIds $preserveKeyIds -Endpoint $GraphEndpoint)) { throw "Certificate read-back failed." }
+    Write-Log "Certificate independently verified; local configuration may now be saved." -Level "INFO"
     Write-Log "Local certificate file created at: $certPath" -Level "INFO"
 }
 catch {
     Write-Log "Failed to upload certificate to Azure AD: $($_.Exception.Message)" -Level "ERROR"
     if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-        Write-Log "Error details: $($_.ErrorDetails.Message)" -Level "ERROR"
+        Write-Log "Raw Graph response omitted for credential protection." -Level "ERROR"
     }
     Write-Log "Certificate upload failed; existing configuration will not be replaced." -Level "ERROR"
     throw
