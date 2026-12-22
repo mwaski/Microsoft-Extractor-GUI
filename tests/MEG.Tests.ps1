@@ -40,6 +40,20 @@ Describe 'Application structure' {
         $matchesFound.Count | Should -Be 1
     }
 
+    It 'keeps application and embedded installer versions synchronized' {
+        $app = [regex]::Matches($script:ast.Extent.Text, '(?m)^\$script:MegVersion = ''([^'']+)''\r?$')
+        $app.Count | Should -Be 1
+        $script:installerAst | Should -Not -BeNullOrEmpty
+        $literal = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        $literal | Should -Not -BeNullOrEmpty
+        $installer = [regex]::Matches($literal.Value, '(?m)^\$ScriptVersion = "([^"]+)"\r?$')
+        $installer.Count | Should -Be 1
+        $installer[0].Groups[1].Value | Should -BeExactly $app[0].Groups[1].Value
+    }
+
     It 'contains a syntactically valid embedded installer' {
         $script:installerAst | Should -Not -BeNullOrEmpty
         $literal = $script:installerAst.Right.Find({
