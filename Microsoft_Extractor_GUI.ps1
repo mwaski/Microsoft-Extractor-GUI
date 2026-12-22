@@ -2397,7 +2397,11 @@ function Get-MegHealthReadbackDefinition {
         $nodes = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq ('$script:' + $name) }, $false))
         if ($nodes.Count -ne 1) { throw 'Expected exactly one permission declaration.' }
         # SafeGetValue interprets constant data only; never run installer code.
-        $values[$name] = $nodes[0].Right.SafeGetValue()
+        $rhs = $nodes[0].Right
+        if ($rhs -is [System.Management.Automation.Language.PipelineAst] -and $rhs.PipelineElements.Count -eq 1 -and $rhs.PipelineElements[0] -is [System.Management.Automation.Language.CommandExpressionAst]) {
+            $rhs = $rhs.PipelineElements[0].Expression
+        }
+        $values[$name] = $rhs.SafeGetValue()
     }
     @{ Definitions = $definitions; Resources = @(
         @{ Label = 'Graph'; AppId = $values.graphResourceAppId; Permissions = @($values.graphPermissions) },
@@ -3632,7 +3636,7 @@ $controls.btnHealthCheck.Add_Click({
             }
             else {
                 $Sync.Status = 'Checking Microsoft Graph...'
-                $graphAttempted = $false; $graphOK = $false; $permissionRow = $null
+                $graphAttempted = $false; $permissionRow = $null
                 try {
                     Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
                     $graphAttempted = $true
@@ -3642,7 +3646,6 @@ $controls.btnHealthCheck.Add_Click({
                         $rows.Add((New-MegHealthRow 'Graph authentication' 'FAIL' 'Authenticated context does not match the configured app-only identity.'))
                     }
                     else {
-                        $graphOK = $true
                         $rows.Add((New-MegHealthRow 'Graph authentication' 'PASS' 'App-only context matches configured tenant and application.'))
                         try {
                             if (-not $TaskArgs.PermissionData) { throw 'Verifier unavailable.' }
