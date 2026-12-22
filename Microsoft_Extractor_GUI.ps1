@@ -230,10 +230,13 @@ Function Write-Log {
     }
 }
 
-Function Test-PathExists {
+Function Initialize-OutputDirectory {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact='Low')]
     param ([string]$Path)
-    if (-not (Test-Path -Path $Path)) {
-        New-Item -ItemType Directory -Path $Path -Force | Out-Null
+    if (-not (Test-Path -LiteralPath $Path)) {
+        if ($PSCmdlet.ShouldProcess($Path, 'Create output directory')) {
+            New-Item -ItemType Directory -Path $Path -Force | Out-Null
+        }
     }
 }
 
@@ -384,7 +387,7 @@ $outputDir = Join-Path -Path $baseOutputDir -ChildPath $orgFolderName
 $configDir = Join-Path -Path $outputDir -ChildPath "Config"
 
 @($outputDir, $configDir) | ForEach-Object {
-    Test-PathExists -Path $_
+    Initialize-OutputDirectory -Path $_
 }
 
 $logFilePath = Join-Path -Path $outputDir -ChildPath "log.txt"
@@ -2327,7 +2330,7 @@ function Format-PsArray {
 #   CommaString - [string] param; the module or EXO splits commas internally
 #   Array       - [string[]] param with no internal split; each element lands in a
 #                 Graph 'eq' filter, so a comma-joined string silently matches nothing
-#   Single      - one value only; New-CommandText fans out one command per user
+#   Single      - one value only; Get-CommandText fans out one command per user
 $script:cmdletUserIdsFormat = @{
     'Get-UAL'                  = 'CommaString'
     'Get-AdminAuditLog'        = 'CommaString'
@@ -2413,7 +2416,7 @@ function Get-GlobalFlag {
             switch ($script:cmdletUserIdsFormat[$Cmdlet]) {
                 'Array'       { [void]$sb.Append(" -UserIds $(Format-PsArray $users)") }
                 'Single'      {
-                    # Multiple users are fanned out per-command by New-CommandText
+                    # Multiple users are fanned out per-command by Get-CommandText
                     if ($users.Count -eq 1) { [void]$sb.Append(" -UserIds $(Format-MegLiteral ($users[0]))") }
                 }
                 default       { [void]$sb.Append(" -UserIds $(Format-CommaString $users)") }
@@ -2591,7 +2594,7 @@ function Add-WrappedCmdlet {
     }
 }
 
-function New-CommandText {
+function Get-CommandText {
     $appId      = $controls.txtAppId.Text
     $tenantId   = $controls.txtTenantId.Text
     $thumbprint = $controls.txtThumbprint.Text
@@ -2810,7 +2813,7 @@ function New-CommandText {
     }
 }
 
-function New-StagedCommand {
+function Format-StagedCommand {
     param(
         [string]$Body,
         [ValidateSet('Graph','Exo')][string]$Phase = 'Graph',
@@ -2963,6 +2966,7 @@ function Get-ModuleUpdateStatus {
 
 function Remove-OldModuleVersion {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact='Medium')]
+    [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string]$KeepVersion,
@@ -3445,7 +3449,7 @@ $controls.btnSelectNone.Add_Click({
 })
 
 $controls.btnBuild.Add_Click({
-    $built = New-CommandText
+    $built = Get-CommandText
     if ($null -ne $built) {
         $script:lastBuildResult = $built
         $controls.txtCommands.Text = $built.Preview
@@ -3486,13 +3490,13 @@ $controls.btnExecute.Add_Click({
         }
         $tempGraph = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                      "M365_GUI_Graph_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -LiteralPath $tempGraph -Value (New-StagedCommand -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $tempGraph -Value (Format-StagedCommand -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
         Start-Process $graphPsExe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempGraph)) -ErrorAction Stop
     }
     if ($script:lastBuildResult.Exo) {
         $tempExo = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                    "M365_GUI_EXO_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -LiteralPath $tempExo -Value (New-StagedCommand -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $tempExo -Value (Format-StagedCommand -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
         Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempExo)) -ErrorAction Stop
     }
     } catch {
