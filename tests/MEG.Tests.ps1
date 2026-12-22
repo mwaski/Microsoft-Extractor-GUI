@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','New-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -706,11 +706,11 @@ Describe 'Pre-collection health checks' {
         Test-Path -LiteralPath $dir | Should -BeFalse
     }
     It 'prioritizes failure then unverified then warning in overall status' {
-        $rows = @(New-MegHealthRow 'a' 'PASS' 'ok'; New-MegHealthRow 'b' 'WARN' 'review')
+        $rows = @(ConvertTo-MegHealthRow 'a' 'PASS' 'ok'; ConvertTo-MegHealthRow 'b' 'WARN' 'review')
         (Get-MegHealthSummary -Rows $rows).Overall | Should -Be 'WARN'
-        $rows += New-MegHealthRow 'c' 'UNVERIFIED' 'not checked'
+        $rows += ConvertTo-MegHealthRow 'c' 'UNVERIFIED' 'not checked'
         (Get-MegHealthSummary -Rows $rows).Overall | Should -Be 'UNVERIFIED'
-        $rows += New-MegHealthRow 'd' 'FAIL' 'missing'
+        $rows += ConvertTo-MegHealthRow 'd' 'FAIL' 'missing'
         $summary = Get-MegHealthSummary -Rows $rows
         $summary.Overall | Should -Be 'FAIL'
         $summary.Pass | Should -Be 1
@@ -725,6 +725,9 @@ Describe 'Pre-collection health checks' {
         $report.ExchangeAdministrator = 'Assigned'
         $report.Status = 'Verified'
         $report.Verified = 21
+        (Get-MegPermissionHealth $report).Status | Should -Be 'UNVERIFIED'
+        $report | Add-Member -NotePropertyName AssignmentReadComplete -NotePropertyValue $true
+        $report.Permissions = @(1..21 | ForEach-Object { [pscustomobject]@{ Manifest = 'Present'; Definition = 'Valid'; Consent = 'Granted' } })
         (Get-MegPermissionHealth $report).Status | Should -Be 'PASS'
         $report.ExtraAssignments = @(@{ role = 'extra' })
         (Get-MegPermissionHealth $report).Status | Should -Be 'WARN'
