@@ -248,3 +248,39 @@ Describe 'Generated collection lifecycle' {
         (Get-Content -LiteralPath (Join-Path $output "$stamp\Exo\evidence.txt")) | Should -BeExactly 'collected'
     }
 }
+
+Describe 'Security safeguards' {
+    BeforeAll {
+        $script:securityInstaller = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false).Value
+    }
+
+    It 'requests a nonexportable certificate private key' {
+        $script:securityInstaller | Should -Match '-KeyExportPolicy NonExportable\b'
+        $script:securityInstaller | Should -Not -Match '-KeyExportPolicy Exportable\b'
+    }
+
+    It 'requires explicit tenant confirmation before provisioning' {
+        $script:securityInstaller | Should -Match 'if \(\$tenantId -ne \$context.TenantId\)'
+        $script:securityInstaller | Should -Match 'if \(\$confirmation -ne \$tenantId\)'
+        $script:securityInstaller.IndexOf('Type the tenant ID shown above') | Should -BeLessThan $script:securityInstaller.IndexOf('Function New-M365Application')
+    }
+
+    It 'does not overwrite configuration after a certificate upload exception' {
+        $script:securityInstaller | Should -Match 'Certificate upload failed; existing configuration will not be replaced\."\s+-Level "ERROR"\s+throw'
+    }
+
+    It 'preserves local tenant evidence on uninstall and checks authenticated identity' {
+        $uninstall = $script:ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left.Extent.Text -eq '$uninstallScript'
+        }, $true)
+        $uninstall | Should -Not -BeNullOrEmpty
+        $uninstall.Extent.Text | Should -Not -Match '(?im)^\s*Remove-Item\b'
+        $uninstall.Extent.Text | Should -Match 'Authenticated tenant or application mismatch'
+        $uninstall.Extent.Text | Should -Match 'Local configuration and evidence retained'
+    }
+}
