@@ -8,9 +8,11 @@ param(
 # ----------------------------------------
 # Help
 # ----------------------------------------
+$script:MegVersion = '0.1.0'
+
 if ($Help) {
     Write-Host "============================================================"
-    Write-Host "Microsoft Extractor GUI - Help"
+    Write-Host "Microsoft Extractor GUI v$script:MegVersion - Help"
     Write-Host "============================================================"
     Write-Host ""
     Write-Host "USAGE:"
@@ -1947,6 +1949,7 @@ Add-Type -AssemblyName WindowsBase
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 try {
     $window = [Windows.Markup.XamlReader]::Load($reader)
+    $window.Title = "M.E.G. - Microsoft Extractor GUI v$script:MegVersion"
 }
 catch {
     Write-Host "Failed to load XAML: $($_.Exception.Message)" -ForegroundColor Red
