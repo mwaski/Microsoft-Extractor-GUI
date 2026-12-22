@@ -284,3 +284,162 @@ Describe 'Security safeguards' {
         $uninstall.Extent.Text | Should -Match 'Local configuration and evidence retained'
     }
 }
+
+Describe 'Read-only permission verification' {
+    BeforeAll {
+        $literal = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        $tokens = $null
+        $errors = $null
+        $parsed = [System.Management.Automation.Language.Parser]::ParseInput($literal.Value, [ref]$tokens, [ref]$errors)
+        if ($errors.Count) { throw 'Installer parse failure' }
+        foreach ($name in 'Get-MegGraphPage','Test-MegPermissionReadback') {
+            $nodes = @($parsed.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+            }, $false))
+            if ($nodes.Count -ne 1) { throw "Expected one helper: $name" }
+            . ([scriptblock]::Create($nodes[0].Extent.Text))
+        }
+    }
+    BeforeEach {
+        $tenantId = '00000000-0000-0000-0000-000000000001'
+        $applicationId = '00000000-0000-0000-0000-000000000002'
+        $objectId = '00000000-0000-0000-0000-000000000003'
+        $principalId = '00000000-0000-0000-0000-000000000004'
+        $graphApp = '00000003-0000-0000-c000-000000000000'
+        $exoApp = '00000002-0000-0ff1-ce00-000000000000'
+        $graphSp = '00000000-0000-0000-0000-000000000005'
+        $exoSp = '00000000-0000-0000-0000-000000000006'
+        $permissionId = 'e2a3a72e-5f79-4c64-b1b1-878b674786c9'
+        $roleTemplate = '29232cdf-9323-42fd-ade2-1d097af3e4de'
+        $roleId = '00000000-0000-0000-0000-000000000007'
+        $endpoint = 'https://graph.microsoft.com'
+        $resources = @(
+            @{ Label = 'Graph'; AppId = $graphApp; Permissions = @(@{ id = $permissionId; type = 'Role' }) },
+            @{ Label = 'Exchange'; AppId = $exoApp; Permissions = @(@{ id = $permissionId; type = 'Role' }) }
+        )
+        $manifest = @(
+            @{ resourceAppId = $graphApp; resourceAccess = $resources[0].Permissions },
+            @{ resourceAppId = $exoApp; resourceAccess = $resources[1].Permissions }
+        )
+        $definition = @{ id = $permissionId; value = 'Synthetic.Read'; isEnabled = $true; allowedMemberTypes = @('Application') }
+        $graphGrant = @{ principalId = $principalId; resourceId = $graphSp; appRoleId = $permissionId }
+        $exoGrant = @{ principalId = $principalId; resourceId = $exoSp; appRoleId = $permissionId }
+        $graphUri = "$endpoint/v1.0/servicePrincipals?%24filter=appId%20eq%20%27$graphApp%27&%24select=id,appId,appRoles"
+        $exoUri = "$endpoint/v1.0/servicePrincipals?%24filter=appId%20eq%20%27$exoApp%27&%24select=id,appId,appRoles"
+        $assignUri = "$endpoint/v1.0/servicePrincipals/$principalId/appRoleAssignments"
+        $memberUri = "$endpoint/v1.0/directoryRoles/$roleId/members"
+        $script:megResponses = @{
+            "$endpoint/v1.0/applications/$objectId" = @{ id = $objectId; appId = $applicationId; requiredResourceAccess = $manifest }
+            "$endpoint/v1.0/servicePrincipals/$principalId" = @{ id = $principalId; appId = $applicationId }
+            $graphUri = @{ value = @(@{ id = $graphSp; appId = $graphApp; appRoles = @($definition) }) }
+            $exoUri = @{ value = @(@{ id = $exoSp; appId = $exoApp; appRoles = @($definition) }) }
+            $assignUri = @{ value = @($graphGrant); '@odata.nextLink' = "$endpoint/v1.0/assignment-page2" }
+            "$endpoint/v1.0/assignment-page2" = @{ value = @($exoGrant) }
+            "$endpoint/v1.0/directoryRoles?%24filter=roleTemplateId%20eq%20%27$roleTemplate%27" = @{ value = @(@{ id = $roleId; roleTemplateId = $roleTemplate }) }
+            $memberUri = @{ value = @(); '@odata.nextLink' = "$endpoint/v1.0/member-page2" }
+            "$endpoint/v1.0/member-page2" = @{ value = @(@{ id = $principalId }) }
+        }
+        $script:megCalls = New-Object 'System.Collections.Generic.List[string]'
+        $reader = {
+            param($Uri)
+            $script:megCalls.Add($Uri)
+            if (-not $script:megResponses.ContainsKey($Uri)) { throw 'Synthetic read failure' }
+            $script:megResponses[$Uri]
+        }
+        $ctx = { @{ TenantId = '00000000-0000-0000-0000-000000000001' } }
+        $arguments = @{
+            TenantId = $tenantId; ApplicationId = $applicationId; ApplicationObjectId = $objectId
+            ServicePrincipalId = $principalId; Endpoint = $endpoint; Resources = $resources
+            ReadRequest = $reader; ReadContext = $ctx
+        }
+    }
+
+    It 'verifies both resources and follows assignment and membership pagination' {
+        $report = Test-MegPermissionReadback @arguments
+        $report.Status | Should -Be 'Verified'
+        $report.Verified | Should -Be 2
+        $report.ExchangeAdministrator | Should -Be 'Assigned'
+        $script:megCalls | Should -Contain "$endpoint/v1.0/assignment-page2"
+        $script:megCalls | Should -Contain "$endpoint/v1.0/member-page2"
+    }
+
+    It 'does not count a Graph role grant as consent on Exchange' {
+        $script:megResponses["$endpoint/v1.0/assignment-page2"] = @{ value = @() }
+        $report = Test-MegPermissionReadback @arguments
+        ($report.Permissions | Where-Object Resource -eq 'Exchange').Consent | Should -Be 'Missing'
+        $report.Verified | Should -Be 1
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'distinguishes an unavailable resource from a missing grant' {
+        $script:megResponses[$exoUri] = @{ value = @() }
+        $report = Test-MegPermissionReadback @arguments
+        ($report.Permissions | Where-Object Resource -eq 'Exchange').Consent | Should -Be 'Unverified'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'rejects disabled or wrong-type resource role definitions' {
+        $script:megResponses[$exoUri].value[0].appRoles = @(@{ id = $permissionId; isEnabled = $false; allowedMemberTypes = @('User') })
+        $report = Test-MegPermissionReadback @arguments
+        ($report.Permissions | Where-Object Resource -eq 'Exchange').Definition | Should -Be 'DisabledOrWrongType'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'distinguishes missing manifest declarations from actual consent' {
+        $script:megResponses["$endpoint/v1.0/applications/$objectId"].requiredResourceAccess = @($manifest[0])
+        $report = Test-MegPermissionReadback @arguments
+        $row = $report.Permissions | Where-Object Resource -eq 'Exchange'
+        $row.Manifest | Should -Be 'Missing'
+        $row.Consent | Should -Be 'Granted'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'does not report partial assignment reads as verified' {
+        $script:megResponses.Remove("$endpoint/v1.0/assignment-page2")
+        $report = Test-MegPermissionReadback @arguments
+        $report.AssignmentReadComplete | Should -BeFalse
+        $report.Verified | Should -Be 0
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'reports missing Exchange Administrator membership' {
+        $script:megResponses["$endpoint/v1.0/member-page2"] = @{ value = @() }
+        $report = Test-MegPermissionReadback @arguments
+        $report.ExchangeAdministrator | Should -Be 'Missing'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'distinguishes role lookup failure from absent membership' {
+        $script:megResponses.Remove("$endpoint/v1.0/member-page2")
+        $report = Test-MegPermissionReadback @arguments
+        $report.ExchangeAdministrator | Should -Be 'Unverified'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'does not query any application data when tenant identity differs' {
+        $arguments.ReadContext = { @{ TenantId = '00000000-0000-0000-0000-000000000099' } }
+        $report = Test-MegPermissionReadback @arguments
+        $report.IdentityVerified | Should -BeFalse
+        $script:megCalls.Count | Should -Be 0
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'rejects pagination to a different host' {
+        $script:megResponses[$assignUri]['@odata.nextLink'] = 'https://example.invalid/page'
+        $report = Test-MegPermissionReadback @arguments
+        $report.AssignmentReadComplete | Should -BeFalse
+        $script:megCalls | Should -Not -Contain 'https://example.invalid/page'
+    }
+
+    It 'reports unexpected assignments on a reviewed resource without modifying them' {
+        $unexpected = @{ principalId = $principalId; resourceId = $graphSp; appRoleId = '00000000-0000-0000-0000-000000000099' }
+        $script:megResponses["$endpoint/v1.0/assignment-page2"].value += $unexpected
+        $report = Test-MegPermissionReadback @arguments
+        @($report.ExtraAssignments).Count | Should -Be 1
+        $report.ExtraAssignments[0].appRoleId | Should -Be $unexpected.appRoleId
+    }
+}
