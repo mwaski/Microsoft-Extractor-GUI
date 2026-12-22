@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs','Add-WrappedCmdlet'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -143,5 +143,53 @@ Describe 'Offline tenant discovery' {
         $result = Get-TenantConfigs $TestDrive | Where-Object FolderName -eq 'broken'
         $result.ParseError | Should -Not -BeNullOrEmpty
         $result.MissingFields | Should -Contain '*** PARSE ERROR ***'
+    }
+}
+
+Describe 'Error handling regressions' {
+    It 'contains no empty catch blocks in the GUI or embedded installer' {
+        $empty = { param($node) $node -is [System.Management.Automation.Language.CatchClauseAst] -and $node.Body.Statements.Count -eq 0 }
+        @($script:ast.FindAll($empty, $true)).Count | Should -Be 0
+        $literal = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        $t = $null
+        $e = $null
+        $installer = [System.Management.Automation.Language.Parser]::ParseInput($literal.Value, [ref]$t, [ref]$e)
+        $e.Count | Should -Be 0
+        @($installer.FindAll($empty, $true)).Count | Should -Be 0
+    }
+
+    It 'records a nonterminating collection error and continues to the next command' {
+        $sb = New-Object System.Text.StringBuilder
+        Add-WrappedCmdlet -Sb $sb -Label 'first' -Line 'Write-Error "synthetic failure"'
+        Add-WrappedCmdlet -Sb $sb -Label 'second' -Line '$script:megTestContinued = $true'
+        $script:m365Failures = @()
+        $script:megTestContinued = $false
+        try {
+            $ErrorActionPreference = 'Stop'
+            & ([scriptblock]::Create($sb.ToString()))
+            $script:m365Failures.Count | Should -Be 1
+            $script:m365Failures[0] | Should -Be 'first'
+            $script:megTestContinued | Should -BeTrue
+        }
+        finally {
+            Remove-Variable m365Failures,megTestContinued -Scope Script -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'treats labels as literal text rather than executable expressions' {
+        $sb = New-Object System.Text.StringBuilder
+        $label = 'user''s "$($undefinedVariable)"'
+        Add-WrappedCmdlet -Sb $sb -Label $label -Line 'throw "synthetic"'
+        $script:m365Failures = @()
+        try {
+            & ([scriptblock]::Create($sb.ToString()))
+            $script:m365Failures[0] | Should -BeExactly $label
+        }
+        finally {
+            Remove-Variable m365Failures -Scope Script -ErrorAction SilentlyContinue
+        }
     }
 }
