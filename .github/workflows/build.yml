@@ -98,7 +98,8 @@ jobs:
           New-Item -ItemType Directory -Path build -Force | Out-Null
           # Keep console support: the script already hides its own console
           # and supports -ShowConsole. noConsole can turn output into dialogs.
-          Invoke-PS2EXE -InputFile '.\Microsoft_Extractor_GUI.ps1' -OutputFile ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -x64 -STA -version "$env:MEG_VERSION.0" -title 'Microsoft Extractor GUI' -product 'M.E.G.' -description 'Microsoft 365 Forensic Collection Tool' -ErrorAction Stop
+          .\tools\New-MegIcon.ps1 -Path (Join-Path $env:RUNNER_TEMP 'meg.ico')
+          Invoke-PS2EXE -InputFile '.\Microsoft_Extractor_GUI.ps1' -OutputFile ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -x64 -STA -iconFile (Join-Path $env:RUNNER_TEMP 'meg.ico') -version "$env:MEG_VERSION.0" -title 'Microsoft Extractor GUI' -product 'M.E.G.' -description 'Microsoft 365 Forensic Collection Tool' -ErrorAction Stop
           $exe = Get-Item ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -ErrorAction Stop
           if ($exe.Length -eq 0) { throw 'Empty executable.' }
           $actualVersion = '{0}.{1}.{2}.{3}' -f $exe.VersionInfo.FileMajorPart, $exe.VersionInfo.FileMinorPart, $exe.VersionInfo.FileBuildPart, $exe.VersionInfo.FilePrivatePart
