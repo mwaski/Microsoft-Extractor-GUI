@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -636,5 +636,116 @@ Describe 'Module cleanup return contract' {
         $result | Should -BeOfType 'System.Collections.Hashtable'
         $result.Removed | Should -Be 0
         $result.Warned | Should -Be 0
+    }
+}
+
+Describe 'Pre-collection health checks' {
+    BeforeEach {
+        $config = [pscustomobject]@{
+            AppId = '00000000-0000-0000-0000-000000000002'
+            TenantId = '00000000-0000-0000-0000-000000000003'
+            CertificateThumbprint = 'A' * 40
+            PrimaryDomain = 'synthetic.onmicrosoft.com'
+        }
+        $now = [datetime]::Parse('2026-12-22T12:00:00Z').ToUniversalTime()
+        $script:healthCert = [pscustomobject]@{ Thumbprint = $config.CertificateThumbprint; HasPrivateKey = $true; NotBefore = $now.AddDays(-1); NotAfter = $now.AddDays(90) }
+        $find = { param($Id) $script:healthCert }
+    }
+    It 'validates configuration syntax without claiming cloud identity' {
+        (Test-MegHealthIdentity $config).Status | Should -Be 'PASS'
+        $config.AppId = 'not-a-guid'
+        (Test-MegHealthIdentity $config).Status | Should -Be 'FAIL'
+    }
+    It 'rejects missing and empty identities and invalid thumbprints' {
+        $config.TenantId = [guid]::Empty.ToString()
+        (Test-MegHealthIdentity $config).Status | Should -Be 'FAIL'
+        $config.TenantId = [guid]::NewGuid().ToString()
+        $config.CertificateThumbprint = 'bad'
+        (Test-MegHealthIdentity $config).Status | Should -Be 'FAIL'
+        (Test-MegHealthIdentity $null).Status | Should -Be 'FAIL'
+    }
+    It 'reports valid certificate and private key association' {
+        $rows = @(Get-MegCertificateHealth -Thumbprint $config.CertificateThumbprint -Now $now -FindCertificate $find)
+        $rows.Count | Should -Be 3
+        @($rows | Where-Object Status -ne 'PASS').Count | Should -Be 0
+    }
+    It 'warns on upcoming expiry and fails expired or future certificates' {
+        $script:healthCert.NotAfter = $now.AddDays(15)
+        (Get-MegCertificateHealth -Thumbprint $config.CertificateThumbprint -Now $now -FindCertificate $find | Where-Object Check -eq 'Certificate validity').Status | Should -Be 'WARN'
+        $script:healthCert.NotAfter = $now
+        (Get-MegCertificateHealth -Thumbprint $config.CertificateThumbprint -Now $now -FindCertificate $find | Where-Object Check -eq 'Certificate validity').Status | Should -Be 'FAIL'
+        $script:healthCert.NotAfter = $now.AddDays(90)
+        $script:healthCert.NotBefore = $now.AddDays(1)
+        (Get-MegCertificateHealth -Thumbprint $config.CertificateThumbprint -Now $now -FindCertificate $find | Where-Object Check -eq 'Certificate validity').Status | Should -Be 'FAIL'
+    }
+    It 'fails missing private key and reports inaccessible certificate store as unverified' {
+        $script:healthCert.HasPrivateKey = $false
+        (Get-MegCertificateHealth -Thumbprint $config.CertificateThumbprint -Now $now -FindCertificate $find | Where-Object Check -eq 'Private key').Status | Should -Be 'FAIL'
+        (Get-MegCertificateHealth -Thumbprint $config.CertificateThumbprint -FindCertificate { throw 'Synthetic inaccessible store' }).Status | Should -Be 'UNVERIFIED'
+    }
+    It 'fails absent or mismatched certificate' {
+        (Get-MegCertificateHealth -Thumbprint $config.CertificateThumbprint -FindCertificate { $null }).Status | Should -Be 'FAIL'
+        $script:healthCert.Thumbprint = 'B' * 40
+        (Get-MegCertificateHealth -Thumbprint $config.CertificateThumbprint -FindCertificate $find).Status | Should -Be 'FAIL'
+    }
+    It 'preserves evidence and cleans up the unique write probe' {
+        $dir = Join-Path $TestDrive 'health-output'
+        New-Item -Path $dir -ItemType Directory | Out-Null
+        $file = Join-Path $dir 'evidence.txt'
+        Set-Content -LiteralPath $file -Value 'preserved'
+        $rows = @(Get-MegOutputHealth -Path $dir)
+        ($rows | Where-Object Check -eq 'Output directory').Status | Should -Be 'PASS'
+        Get-Content -LiteralPath $file | Should -BeExactly 'preserved'
+        @(Get-ChildItem -LiteralPath $dir -Force).Count | Should -Be 1
+    }
+    It 'does not create a missing output directory' {
+        $dir = Join-Path $TestDrive 'missing-output'
+        $rows = @(Get-MegOutputHealth -Path $dir)
+        ($rows | Where-Object Check -eq 'Output directory').Status | Should -Be 'FAIL'
+        ($rows | Where-Object Check -eq 'Disk space').Status | Should -Be 'UNVERIFIED'
+        Test-Path -LiteralPath $dir | Should -BeFalse
+    }
+    It 'prioritizes failure then unverified then warning in overall status' {
+        $rows = @(ConvertTo-MegHealthRow 'a' 'PASS' 'ok'; ConvertTo-MegHealthRow 'b' 'WARN' 'review')
+        (Get-MegHealthSummary -Rows $rows).Overall | Should -Be 'WARN'
+        $rows += ConvertTo-MegHealthRow 'c' 'UNVERIFIED' 'not checked'
+        (Get-MegHealthSummary -Rows $rows).Overall | Should -Be 'UNVERIFIED'
+        $rows += ConvertTo-MegHealthRow 'd' 'FAIL' 'missing'
+        $summary = Get-MegHealthSummary -Rows $rows
+        $summary.Overall | Should -Be 'FAIL'
+        $summary.Pass | Should -Be 1
+        $summary.Fail | Should -Be 1
+        (Get-MegHealthSummary -Rows @()).Overall | Should -Be 'UNVERIFIED'
+    }
+    It 'does not mark incomplete permission reads as verified' {
+        $report = [pscustomobject]@{ IdentityVerified = $true; Permissions = @(); ExchangeAdministrator = 'Unverified'; Status = 'NotVerified'; Verified = 0; Expected = 21; ExtraAssignments = @() }
+        (Get-MegPermissionHealth $report).Status | Should -Be 'UNVERIFIED'
+        $report.ExchangeAdministrator = 'Missing'
+        (Get-MegPermissionHealth $report).Status | Should -Be 'FAIL'
+        $report.ExchangeAdministrator = 'Assigned'
+        $report.Status = 'Verified'
+        $report.Verified = 21
+        (Get-MegPermissionHealth $report).Status | Should -Be 'UNVERIFIED'
+        $report | Add-Member -NotePropertyName AssignmentReadComplete -NotePropertyValue $true
+        $report.Permissions = @(1..21 | ForEach-Object { [pscustomobject]@{ Manifest = 'Present'; Definition = 'Valid'; Consent = 'Granted' } })
+        (Get-MegPermissionHealth $report).Status | Should -Be 'PASS'
+        $report.ExtraAssignments = @(@{ role = 'extra' })
+        (Get-MegPermissionHealth $report).Status | Should -Be 'WARN'
+    }
+    It 'extracts the existing 21 permission entries without running installer code' {
+        $literal = $script:installerAst.Right.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $false)
+        $data = Get-MegHealthReadbackDefinition -InstallerText $literal.Value
+        $data.Resources.Count | Should -Be 2
+        $data.Resources[0].Permissions.Count | Should -Be 19
+        $data.Resources[1].Permissions.Count | Should -Be 2
+        $data.Definitions.Count | Should -Be 2
+        $data.Definitions['Test-MegPermissionReadback'] | Should -Match 'Invoke-MgGraphRequest -Method GET'
+    }
+    It 'contains the dedicated health GUI controls' {
+        $literal = $script:xamlAst.Right.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $false)
+        [xml]$layout = $literal.Value
+        foreach ($name in 'btnHealthCheck','cbHealthCloud','gridHealthResults','txtHealthSummary') {
+            $layout.SelectSingleNode("//*[@Name='$name']") | Should -Not -BeNullOrEmpty
+        }
     }
 }

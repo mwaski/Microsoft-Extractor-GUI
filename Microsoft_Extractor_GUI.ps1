@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.1.4'
+$script:MegVersion = '0.1.5'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.1.4"
+$ScriptVersion = "0.1.5"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -1967,6 +1967,27 @@ Add-Type -AssemblyName WindowsBase
                 </ScrollViewer>
             </TabItem>
 
+            <TabItem Header="Health Check">
+                <DockPanel Margin="8">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <TextBlock Text="Pre-collection readiness" FontSize="16" FontWeight="SemiBold"/>
+                        <TextBlock Text="Local checks do not change tenant settings. Optional cloud checks use the selected certificate and read-only queries. The output test creates and removes a unique local probe file." TextWrapping="Wrap" Margin="0,4,0,8"/>
+                        <StackPanel Orientation="Horizontal">
+                            <CheckBox Name="cbHealthCloud" Content="Include Graph and Exchange Online checks" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <Button Name="btnHealthCheck" Content="Run Health Check" Width="150"/>
+                        </StackPanel>
+                        <TextBlock Name="txtHealthSummary" Text="Not checked" TextWrapping="Wrap" Margin="0,8,0,4"/>
+                    </StackPanel>
+                    <DataGrid Name="gridHealthResults" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Check" Binding="{Binding Check}" Width="180"/>
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110"/>
+                            <DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
             <TabItem Header="M.E.G Setup">
                 <Grid Margin="0,8,0,0">
                     <Grid.ColumnDefinitions>
@@ -2159,7 +2180,7 @@ function Set-Status {
 function Update-TenantButtonState {
     if ($script:AsyncJob) { return }   # async completion re-calls this once the job finishes
     $hasTenant = ($controls.cmbTenant.SelectedIndex -ge 0)
-    foreach ($name in @('btnTestUal', 'btnUninstall', 'btnBuild', 'btnExecute')) {
+    foreach ($name in @('btnTestUal', 'btnUninstall', 'btnBuild', 'btnExecute', 'btnHealthCheck')) {
         if ($controls[$name]) { $controls[$name].IsEnabled = $hasTenant }
     }
 }
@@ -2220,6 +2241,8 @@ function Update-TenantList {
 }
 
 function Set-TenantField {
+    $controls.gridHealthResults.ItemsSource = $null
+    $controls.txtHealthSummary.Text = 'Not checked for current selection.'
     $idx = $controls.cmbTenant.SelectedIndex
     if ($idx -lt 0 -or $idx -ge $script:tenantConfigs.Count) {
         $controls.txtDomain.Text     = ''
@@ -2249,6 +2272,153 @@ function Set-TenantField {
     $controls.txtErrors.Text   = ($errs -join [Environment]::NewLine)
     $controls.txtWarnings.Text = ($warns -join [Environment]::NewLine)
     Update-TenantButtonState
+}
+
+# Offline health helpers. No tenant mutations or automatic repairs.
+function ConvertTo-MegHealthRow {
+    param([string]$Check, [ValidateSet('PASS','WARN','FAIL','UNVERIFIED')][string]$Status, [string]$Detail)
+    [pscustomobject]@{ Check = $Check; Status = $Status; Detail = $Detail }
+}
+
+function Get-MegHealthSummary {
+    param([object[]]$Rows)
+    $counts = @{ PASS = 0; WARN = 0; FAIL = 0; UNVERIFIED = 0 }
+    foreach ($row in $Rows) { $counts[$row.Status]++ }
+    $overall = if ($counts.FAIL) { 'FAIL' } elseif ($counts.UNVERIFIED -or -not $Rows.Count) { 'UNVERIFIED' } elseif ($counts.WARN) { 'WARN' } else { 'PASS' }
+    [pscustomobject]@{ Overall = $overall; Pass = $counts.PASS; Warn = $counts.WARN; Fail = $counts.FAIL; Unverified = $counts.UNVERIFIED }
+}
+
+function Test-MegHealthIdentity {
+    param([object]$Config)
+    $app = [guid]::Empty
+    $tenant = [guid]::Empty
+    if (-not $Config -or $Config.ParseError -or $Config.MissingFields -or
+        -not [guid]::TryParse([string]$Config.AppId, [ref]$app) -or $app -eq [guid]::Empty -or
+        -not [guid]::TryParse([string]$Config.TenantId, [ref]$tenant) -or $tenant -eq [guid]::Empty -or
+        [string]$Config.CertificateThumbprint -notmatch '\A[0-9A-Fa-f]{40}\z' -or
+        [string]$Config.PrimaryDomain -notmatch '\A(?=.{1,253}\z)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\z') {
+        return (ConvertTo-MegHealthRow -Check 'Tenant configuration' -Status 'FAIL' -Detail 'Invalid configuration, missing field, GUID, thumbprint or domain.')
+    }
+    ConvertTo-MegHealthRow -Check 'Tenant configuration' -Status 'PASS' -Detail 'Required configuration values have valid syntax; cloud identity is a separate check.'
+}
+
+function Get-MegCertificateHealth {
+    param([string]$Thumbprint, [datetime]$Now = [datetime]::UtcNow,
+        [scriptblock]$FindCertificate = { param($Id) Get-Item -LiteralPath ("Cert:\CurrentUser\My\" + $Id) -ErrorAction Stop })
+    if ($Thumbprint -notmatch '\A[0-9A-Fa-f]{40}\z') {
+        ConvertTo-MegHealthRow -Check 'Local certificate' -Status 'UNVERIFIED' -Detail 'Invalid thumbprint; lookup skipped.'
+        return
+    }
+    try { $cert = & $FindCertificate $Thumbprint }
+    catch [System.Management.Automation.ItemNotFoundException] { ConvertTo-MegHealthRow -Check 'Local certificate' -Status 'FAIL' -Detail 'Certificate not found in CurrentUser\My.'; return }
+    catch { ConvertTo-MegHealthRow -Check 'Local certificate' -Status 'UNVERIFIED' -Detail 'Certificate store could not be read.'; return }
+    if (-not $cert -or $cert.Thumbprint -ne $Thumbprint) { ConvertTo-MegHealthRow -Check 'Local certificate' -Status 'FAIL' -Detail 'Expected certificate not found.'; return }
+    ConvertTo-MegHealthRow -Check 'Local certificate' -Status 'PASS' -Detail 'Matching certificate found in CurrentUser\My.'
+    if ($cert.HasPrivateKey) { ConvertTo-MegHealthRow -Check 'Private key' -Status 'PASS' -Detail 'Private key association present; actual signing is tested by authentication.' }
+    else { ConvertTo-MegHealthRow -Check 'Private key' -Status 'FAIL' -Detail 'No associated private key.' }
+    if (-not $cert.NotBefore -or -not $cert.NotAfter) { ConvertTo-MegHealthRow -Check 'Certificate validity' -Status 'UNVERIFIED' -Detail 'Validity dates unavailable.'; return }
+    $start = ([datetime]$cert.NotBefore).ToUniversalTime()
+    $end = ([datetime]$cert.NotAfter).ToUniversalTime()
+    if ($Now.ToUniversalTime() -lt $start -or $Now.ToUniversalTime() -ge $end) { ConvertTo-MegHealthRow -Check 'Certificate validity' -Status 'FAIL' -Detail 'Certificate is expired or not yet valid.' }
+    elseif (($end - $Now.ToUniversalTime()).TotalDays -le 30) { ConvertTo-MegHealthRow -Check 'Certificate validity' -Status 'WARN' -Detail ('Expires within 30 days: ' + $end.ToString('u')) }
+    else { ConvertTo-MegHealthRow -Check 'Certificate validity' -Status 'PASS' -Detail ('Expires: ' + $end.ToString('u')) }
+}
+
+function Get-MegOutputHealth {
+    param([string]$Path, [long]$MinimumFreeBytes = 1GB)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not [IO.Path]::IsPathRooted($Path)) {
+        ConvertTo-MegHealthRow -Check 'Output directory' -Status 'FAIL' -Detail 'Specify an absolute existing filesystem directory.'
+        ConvertTo-MegHealthRow -Check 'Disk space' -Status 'UNVERIFIED' -Detail 'Output path invalid.'
+        return
+    }
+    try {
+        $dir = Get-Item -LiteralPath $Path -ErrorAction Stop
+        if (-not $dir.PSIsContainer -or $dir.PSProvider.Name -ne 'FileSystem') { throw 'Not a filesystem directory.' }
+    }
+    catch {
+        ConvertTo-MegHealthRow -Check 'Output directory' -Status 'FAIL' -Detail 'Existing filesystem directory could not be accessed.'
+        ConvertTo-MegHealthRow -Check 'Disk space' -Status 'UNVERIFIED' -Detail 'Output path unavailable.'
+        return
+    }
+    $probe = Join-Path $dir.FullName ('.meg-health-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    $created = $false
+    $writeOK = $false
+    $cleanupOK = $true
+    try {
+        $stream = [IO.File]::Open($probe, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $created = $true
+        try { $stream.WriteByte(0); $stream.Flush(); $writeOK = $true } finally { $stream.Dispose() }
+    }
+    catch { $writeOK = $false }
+    finally {
+        if ($created) {
+            try { [IO.File]::Delete($probe) } catch { $cleanupOK = $false }
+        }
+    }
+    if (-not $cleanupOK) { ConvertTo-MegHealthRow -Check 'Output directory' -Status 'FAIL' -Detail ('Probe cleanup failed; review this file: ' + $probe) }
+    elseif ($writeOK) { ConvertTo-MegHealthRow -Check 'Output directory' -Status 'PASS' -Detail 'Unique write probe created and removed.' }
+    else { ConvertTo-MegHealthRow -Check 'Output directory' -Status 'FAIL' -Detail 'Write probe failed.' }
+    try {
+        $root = [IO.Path]::GetPathRoot($dir.FullName)
+        if ($root.StartsWith('\\')) { throw 'Network capacity unavailable.' }
+        $drive = New-Object System.IO.DriveInfo -ArgumentList $root
+        $free = $drive.AvailableFreeSpace
+        $status = if ($free -lt $MinimumFreeBytes) { 'WARN' } else { 'PASS' }
+        ConvertTo-MegHealthRow -Check 'Disk space' -Status $status -Detail ('{0:N2} GiB available; 1 GiB default warning threshold, not an evidence-size estimate.' -f ($free / 1GB))
+    }
+    catch { ConvertTo-MegHealthRow -Check 'Disk space' -Status 'UNVERIFIED' -Detail 'Free space could not be determined for this destination.' }
+}
+
+function Get-MegPermissionHealth {
+    param([object]$Report)
+    if (-not $Report -or -not $Report.IdentityVerified) { return (ConvertTo-MegHealthRow -Check 'Application permissions' -Status 'UNVERIFIED' -Detail 'Application identity or manifest could not be read.') }
+    $bad = @($Report.Permissions | Where-Object { $_.Manifest -eq 'Missing' -or $_.Definition -in @('DisabledOrWrongType','NotFoundOrAmbiguous') -or $_.Consent -eq 'Missing' })
+    if ($bad.Count -or $Report.ExchangeAdministrator -eq 'Missing') {
+        return (ConvertTo-MegHealthRow -Check 'Application permissions' -Status 'FAIL' -Detail ('Confirmed missing or invalid expected grants/definitions or Exchange Administrator membership; {0}/{1} verified.' -f $Report.Verified,$Report.Expected))
+    }
+    if ($Report.Status -ne 'Verified' -or -not $Report.AssignmentReadComplete -or $Report.Expected -le 0 -or $Report.Verified -ne $Report.Expected -or @($Report.Permissions).Count -ne $Report.Expected -or $Report.ExchangeAdministrator -ne 'Assigned' -or @($Report.Permissions | Where-Object { $_.Manifest -ne 'Present' -or $_.Definition -ne 'Valid' -or $_.Consent -ne 'Granted' }).Count) { return (ConvertTo-MegHealthRow -Check 'Application permissions' -Status 'UNVERIFIED' -Detail ('Read-back incomplete: {0}/{1} expected entries verified.' -f $Report.Verified,$Report.Expected)) }
+    if (@($Report.ExtraAssignments).Count) { return (ConvertTo-MegHealthRow -Check 'Application permissions' -Status 'WARN' -Detail 'Expected grants verified; additional assignments detected on checked resources.') }
+    ConvertTo-MegHealthRow -Check 'Application permissions' -Status 'PASS' -Detail 'Expected manifest, consent and role membership verified; individual collection authorization not guaranteed.'
+}
+
+function Get-MegHealthReadbackDefinition {
+    param([string]$InstallerText)
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($InstallerText, [ref]$tokens, [ref]$errors)
+    if ($errors.Count) { throw 'Installer definitions cannot be parsed.' }
+    $definitions = @{}
+    foreach ($name in 'Get-MegGraphPage','Test-MegPermissionReadback') {
+        $nodes = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $false))
+        if ($nodes.Count -ne 1) { throw 'Expected exactly one read-only verifier definition.' }
+        $definitions[$name] = $nodes[0].Body.Extent.Text.Trim().Substring(1, $nodes[0].Body.Extent.Text.Trim().Length - 2)
+    }
+    $values = @{}
+    foreach ($name in 'graphResourceAppId','exchangeResourceAppId','graphPermissions','exchangePermissions') {
+        $nodes = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq ('$script:' + $name) }, $false))
+        if ($nodes.Count -ne 1) { throw 'Expected exactly one permission declaration.' }
+        # Parse only the known literal grammar. Never evaluate installer statements.
+        $literalText = $nodes[0].Right.Extent.Text.Trim()
+        if ($name -like '*ResourceAppId') {
+            if ($literalText -notmatch '\A"([0-9a-fA-F-]{36})"\z') { throw 'Invalid resource identifier declaration.' }
+            $values[$name] = ([guid]$Matches[1]).ToString()
+        }
+        else {
+            if ($literalText -notmatch '\A@\(([\s\S]*)\)\z') { throw 'Invalid permission array declaration.' }
+            $body = $Matches[1]
+            $entries = @()
+            foreach ($line in ($body -split '\r?\n')) {
+                if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                if ($line -notmatch '^\s*@\{\s*id\s*=\s*"([0-9a-fA-F-]{36})";\s*type\s*=\s*"Role"\s*\}\s*,?\s*(?:#.*)?$') { throw 'Unexpected permission declaration syntax.' }
+                $entries += @{ id = ([guid]$Matches[1]).ToString(); type = 'Role' }
+            }
+            if (-not $entries.Count) { throw 'Empty permission declaration.' }
+            $values[$name] = $entries
+        }
+    }
+    @{ Definitions = $definitions; Resources = @(
+        @{ Label = 'Graph'; AppId = $values.graphResourceAppId; Permissions = @($values.graphPermissions) },
+        @{ Label = 'Exchange'; AppId = $values.exchangeResourceAppId; Permissions = @($values.exchangePermissions) }
+    ) }
 }
 
 # ----------------------------------------
@@ -3423,8 +3593,146 @@ $script:AsyncTimer.Add_Tick({
 # ----------------------------------------
 # Event wiring
 # ----------------------------------------
+$controls.btnHealthCheck.Add_Click({
+    if ($script:AsyncJob) { return }
+    $idx = $controls.cmbTenant.SelectedIndex
+    if ($idx -lt 0 -or $idx -ge $script:tenantConfigs.Count) { return }
+    $config = $script:tenantConfigs[$idx]
+    $output = [string]$controls.txtOutputDir.Text
+    $cloud = [bool]$controls.cbHealthCloud.IsChecked
+    $healthDefs = @{}
+    foreach ($name in 'ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth') {
+        $healthDefs[$name] = (Get-Command $name -CommandType Function).Definition
+    }
+    $permissionData = $null
+    try { $permissionData = Get-MegHealthReadbackDefinition -InstallerText $installerScriptText }
+    catch { Write-Verbose 'Permission read-back definitions unavailable.' }
+    $controls.gridHealthResults.ItemsSource = $null
+    $controls.txtHealthSummary.Text = 'Checking selected tenant...'
+    $argsHealth = @{
+        Config = $config; Output = $output; Cloud = $cloud; Definitions = $healthDefs; PermissionData = $permissionData
+        GraphSelected = [bool](@(Get-SelectedCommand -Map $graphCommands).Count)
+        ExoSelected = [bool](@(Get-SelectedCommand -Map $exoCommands).Count)
+        UalGraph = [bool]($controls.cbUalAll.IsChecked -or $controls.dpUalStart.SelectedDate -or $controls.dpUalEnd.SelectedDate -or $controls.txtUalDaysBack.Text.Trim())
+    }
+    # Prevent tenant selection and competing authentication/setup while the worker is active.
+    Start-AsyncTask -TaskArgs $argsHealth -DisableButtons @('btnHealthCheck','cmbTenant','btnRefresh','btnTestUal','btnUninstall','btnInstall','btnBuild','btnExecute','btnSetupCheck','btnSetupInstall','btnSetupUpdate','btnSetupUninstall','txtOutputDir','cbHealthCloud') -Work {
+        param($Sync,$TaskArgs)
+        $ProgressPreference = 'SilentlyContinue'
+        try {
+            foreach ($entry in $TaskArgs.Definitions.GetEnumerator()) { Set-Item -LiteralPath ("Function:\" + $entry.Key) -Value ([scriptblock]::Create($entry.Value)) -ErrorAction Stop }
+            $c = $TaskArgs.Config
+            $rows = New-Object 'System.Collections.Generic.List[object]'
+            $rows.Add((Test-MegHealthIdentity $c))
+            foreach ($row in @(Get-MegCertificateHealth -Thumbprint ([string]$c.CertificateThumbprint))) { $rows.Add($row) }
+            foreach ($row in @(Get-MegOutputHealth -Path $TaskArgs.Output)) { $rows.Add($row) }
+            $Sync.Status = 'Checking modules and runtime...'
+            foreach ($module in 'Microsoft.Graph.Authentication','ExchangeOnlineManagement','Microsoft-Extractor-Suite') {
+                $needed = $module -eq 'Microsoft-Extractor-Suite' -or ($module -eq 'Microsoft.Graph.Authentication' -and ($TaskArgs.GraphSelected -or $TaskArgs.UalGraph -or $TaskArgs.Cloud)) -or ($module -eq 'ExchangeOnlineManagement' -and ($TaskArgs.ExoSelected -or $TaskArgs.Cloud))
+                try {
+                    $found = Get-Module -ListAvailable -Name $module -ErrorAction Stop | Sort-Object Version -Descending | Select-Object -First 1
+                    if ($found) { $rows.Add((ConvertTo-MegHealthRow -Check $module -Status 'PASS' -Detail ("Discovered version " + $found.Version + '; discovery only, not import or cmdlet availability.'))) }
+                    else { $rows.Add((ConvertTo-MegHealthRow -Check $module -Status $(if ($needed) {'FAIL'} else {'WARN'}) -Detail 'Not discovered in current module paths.')) }
+                }
+                catch { $rows.Add((ConvertTo-MegHealthRow -Check $module -Status 'UNVERIFIED' -Detail 'Module discovery failed.')) }
+            }
+            $pwsh = Get-Command pwsh.exe -ErrorAction SilentlyContinue
+            if ($TaskArgs.UalGraph -and -not $pwsh) { $rows.Add((ConvertTo-MegHealthRow -Check 'PowerShell runtime' -Status 'WARN' -Detail 'PowerShell 7 not found; Graph UAL queries may fail under Windows PowerShell 5.1.')) }
+            elseif ($pwsh) { $rows.Add((ConvertTo-MegHealthRow -Check 'PowerShell runtime' -Status 'UNVERIFIED' -Detail 'PowerShell 7 executable discovered; its version and module compatibility were not independently checked.')) }
+            else { $rows.Add((ConvertTo-MegHealthRow -Check 'PowerShell runtime' -Status 'PASS' -Detail 'Windows PowerShell available; no Graph UAL date selection detected.')) }
+
+            $localOK = -not @($rows | Where-Object { $_.Check -in @('Tenant configuration','Local certificate','Private key','Certificate validity') -and $_.Status -in @('FAIL','UNVERIFIED') }).Count
+            if (-not $TaskArgs.Cloud -or -not $localOK) {
+                $reason = if (-not $TaskArgs.Cloud) { 'Cloud checks not requested.' } else { 'Local identity or certificate prerequisite not verified.' }
+                foreach ($check in 'Graph authentication','Application permissions','Exchange authentication','Exchange audit configuration') { $rows.Add((ConvertTo-MegHealthRow -Check $check -Status 'UNVERIFIED' -Detail $reason)) }
+            }
+            else {
+                $Sync.Status = 'Checking Microsoft Graph...'
+                $graphAttempted = $false; $permissionRow = $null
+                try {
+                    Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
+                    $graphAttempted = $true
+                    Connect-MgGraph -ClientId $c.AppId -TenantId $c.TenantId -CertificateThumbprint $c.CertificateThumbprint -ContextScope Process -NoWelcome -ErrorAction Stop | Out-Null
+                    $ctx = Get-MgContext -ErrorAction Stop
+                    if (-not $ctx -or $ctx.TenantId -ne $c.TenantId -or $ctx.ClientId -ne $c.AppId -or $ctx.AuthType -ne 'AppOnly') {
+                        $rows.Add((ConvertTo-MegHealthRow -Check 'Graph authentication' -Status 'FAIL' -Detail 'Authenticated context does not match the configured app-only identity.'))
+                    }
+                    else {
+                        $rows.Add((ConvertTo-MegHealthRow -Check 'Graph authentication' -Status 'PASS' -Detail 'App-only context matches configured tenant and application.'))
+                        try {
+                            if (-not $TaskArgs.PermissionData) { throw 'Verifier unavailable.' }
+                            foreach ($entry in $TaskArgs.PermissionData.Definitions.GetEnumerator()) { Set-Item -LiteralPath ("Function:\" + $entry.Key) -Value ([scriptblock]::Create($entry.Value)) -ErrorAction Stop }
+                            $endpoint = 'https://graph.microsoft.com'
+                            $appId = ([guid]$c.AppId).ToString()
+                            $read = { param($Uri) Invoke-MgGraphRequest -Method GET -Uri $Uri -ErrorAction Stop }
+                            $apps = @(Get-MegGraphPage -Uri "$endpoint/v1.0/applications?%24filter=appId%20eq%20%27$appId%27" -Endpoint $endpoint -ReadRequest $read)
+                            $principals = @(Get-MegGraphPage -Uri "$endpoint/v1.0/servicePrincipals?%24filter=appId%20eq%20%27$appId%27" -Endpoint $endpoint -ReadRequest $read)
+                            if ($apps.Count -ne 1 -or $principals.Count -ne 1 -or $apps[0].appId -ne $appId -or $principals[0].appId -ne $appId) { throw 'Application lookup ambiguous.' }
+                            $report = Test-MegPermissionReadback -TenantId $c.TenantId -ApplicationId $appId -ApplicationObjectId $apps[0].id -ServicePrincipalId $principals[0].id -Endpoint $endpoint -Resources $TaskArgs.PermissionData.Resources
+                            $permissionRow = Get-MegPermissionHealth $report
+                        }
+                        catch { $permissionRow = ConvertTo-MegHealthRow -Check 'Application permissions' -Status 'UNVERIFIED' -Detail 'Read-only application permission lookup failed or was denied.' }
+                    }
+                }
+                catch { $rows.Add((ConvertTo-MegHealthRow -Check 'Graph authentication' -Status 'FAIL' -Detail 'Graph import or certificate authentication failed; no raw credential-bearing error displayed.')) }
+                finally {
+                    if ($graphAttempted) { try { Disconnect-MgGraph -ErrorAction Stop | Out-Null } catch { $rows.Add((ConvertTo-MegHealthRow -Check 'Graph session cleanup' -Status 'WARN' -Detail 'Disconnect could not be confirmed.')) } }
+                }
+                if (-not $permissionRow) { $permissionRow = ConvertTo-MegHealthRow -Check 'Application permissions' -Status 'UNVERIFIED' -Detail 'Graph identity was not verified.' }
+                $rows.Add($permissionRow)
+                $Sync.Status = 'Checking Exchange Online...'
+                $exoAttempted = $false; $auditRow = $null
+                try {
+                    Import-Module ExchangeOnlineManagement -ErrorAction Stop
+                    $connectArgs = @{ CertificateThumbprint = $c.CertificateThumbprint; AppId = $c.AppId; Organization = $c.PrimaryDomain; CommandName = @('Get-AdminAuditLogConfig'); ShowBanner = $false; ErrorAction = 'Stop' }
+                    if ((Get-Command Connect-ExchangeOnline -ErrorAction Stop).Parameters.ContainsKey('DisableWAM')) { $connectArgs.DisableWAM = $true }
+                    $exoAttempted = $true
+                    Connect-ExchangeOnline @connectArgs | Out-Null
+                    $connections = @(Get-ConnectionInformation -ErrorAction Stop | Where-Object { $_.AppId -eq $c.AppId -and $_.TenantID -eq $c.TenantId -and $_.CertificateAuthentication -eq $true -and $_.State -eq 'Connected' })
+                    if ($connections.Count -ne 1) {
+                        $rows.Add((ConvertTo-MegHealthRow -Check 'Exchange authentication' -Status 'UNVERIFIED' -Detail 'Connection identity could not be uniquely confirmed; no audit query issued.'))
+                    }
+                    else {
+                        $rows.Add((ConvertTo-MegHealthRow -Check 'Exchange authentication' -Status 'PASS' -Detail 'Connection metadata matches configured tenant and certificate application.'))
+                        try {
+                            $audit = Get-AdminAuditLogConfig -ErrorAction Stop
+                            if ($null -eq $audit.UnifiedAuditLogIngestionEnabled) { throw 'Audit status unavailable.' }
+                            $auditRow = if ($audit.UnifiedAuditLogIngestionEnabled -eq $true) { ConvertTo-MegHealthRow -Check 'Exchange audit configuration' -Status 'PASS' -Detail 'Read-only query succeeded; UAL ingestion enabled.' } else { ConvertTo-MegHealthRow -Check 'Exchange audit configuration' -Status 'WARN' -Detail 'Read-only query succeeded; UAL ingestion not enabled.' }
+                        }
+                        catch { $auditRow = ConvertTo-MegHealthRow -Check 'Exchange audit configuration' -Status 'UNVERIFIED' -Detail 'Read-only audit configuration query failed or was denied.' }
+                    }
+                }
+                catch { $rows.Add((ConvertTo-MegHealthRow -Check 'Exchange authentication' -Status 'FAIL' -Detail 'Exchange import, connection or identity query failed.')) }
+                finally {
+                    if ($exoAttempted) { try { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction Stop | Out-Null } catch { $rows.Add((ConvertTo-MegHealthRow -Check 'Exchange session cleanup' -Status 'WARN' -Detail 'Disconnect could not be confirmed.')) } }
+                }
+                if (-not $auditRow) { $auditRow = ConvertTo-MegHealthRow -Check 'Exchange audit configuration' -Status 'UNVERIFIED' -Detail 'Exchange identity was not verified.' }
+                $rows.Add($auditRow)
+            }
+            $Sync.Result = @{ Rows = @($rows.ToArray()); Summary = Get-MegHealthSummary -Rows $rows.ToArray(); Tenant = [string]$c.PrimaryDomain; CheckedUtc = [datetime]::UtcNow.ToString('u') }
+        }
+        catch { $Sync.Error = 'Health check interrupted; no complete result is available.' }
+        finally { $Sync.Done = $true }
+    } -OnProgress {
+        param($Sync)
+        if ($Sync.Status) { Set-Status $Sync.Status }
+    } -OnComplete {
+        param($Sync)
+        if ($Sync.Error -or -not $Sync.Result) { $controls.txtHealthSummary.Text = 'UNVERIFIED: health check did not complete.' }
+        else {
+            $controls.gridHealthResults.ItemsSource = @($Sync.Result.Rows)
+            $sum = $Sync.Result.Summary
+            $controls.txtHealthSummary.Text = '{0} | {1} | {2} | PASS {3}, WARN {4}, FAIL {5}, UNVERIFIED {6}' -f $sum.Overall,$Sync.Result.Tenant,$Sync.Result.CheckedUtc,$sum.Pass,$sum.Warn,$sum.Fail,$sum.Unverified
+        }
+        Set-Status ''
+    }
+})
+
 $controls.btnRefresh.Add_Click({ Update-TenantList })
 $controls.cmbTenant.Add_SelectionChanged({ Set-TenantField })
+$controls.txtOutputDir.Add_TextChanged({ $controls.gridHealthResults.ItemsSource = $null; $controls.txtHealthSummary.Text = 'Not checked for current output path.' })
+$controls.cbHealthCloud.Add_Checked({ $controls.gridHealthResults.ItemsSource = $null; $controls.txtHealthSummary.Text = 'Not checked for current options.' })
+$controls.cbHealthCloud.Add_Unchecked({ $controls.gridHealthResults.ItemsSource = $null; $controls.txtHealthSummary.Text = 'Not checked for current options.' })
 
 $controls.btnSelectAll.Add_Click({
     $excludeFromSelectAll = @(
