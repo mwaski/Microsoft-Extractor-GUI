@@ -1,33 +1,67 @@
-name: Build EXE
+name: Build M.E.G. Executable
 
 on:
-  push:
-    branches: [ main ]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Install ps2exe module
-        shell: pwsh
+      - name: Validate Windows PowerShell syntax
         run: |
-          Install-Module -Name ps2exe -Force -Scope CurrentUser
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          $source = (Resolve-Path '.\Microsoft_Extractor_GUI.ps1').Path
+          [System.Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host $_ }
+            throw 'PowerShell syntax validation failed.'
+          }
 
-      - name: Build EXE from script
-        shell: pwsh
+      - name: Install pinned PS2EXE
         run: |
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Import-Module ps2exe -Force
-          Invoke-PS2EXE -InputFile Microsoft_Extractor_GUI.ps1 -OutputFile dist\Microsoft_Extractor_GUI.exe -NoConsole
+          $ErrorActionPreference = 'Stop'
+          Install-PackageProvider -Name NuGet -Force -Scope CurrentUser
+          Install-Module -Name ps2exe -RequiredVersion 1.0.17 -Scope CurrentUser -Force -AllowClobber
 
-      - name: Upload built EXE
+      - name: Build Windows x64 executable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module ps2exe -RequiredVersion 1.0.17
+          New-Item -ItemType Directory -Path build -Force | Out-Null
+          # Keep console support: the script already hides its own console
+          # and supports -ShowConsole. noConsole can turn output into dialogs.
+          Invoke-PS2EXE -InputFile '.\Microsoft_Extractor_GUI.ps1' -OutputFile '.\build\Microsoft_Extractor_GUI.exe' -x64 -STA -title 'Microsoft Extractor GUI' -product 'M.E.G.' -description 'Microsoft 365 Forensic Collection Tool' -ErrorAction Stop
+          $exe = Get-Item '.\build\Microsoft_Extractor_GUI.exe' -ErrorAction Stop
+          if ($exe.Length -eq 0) { throw 'Empty executable.' }
+
+      - name: Generate SHA-256 checksum
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hash = Get-FileHash '.\build\Microsoft_Extractor_GUI.exe' -Algorithm SHA256
+          "$($hash.Hash.ToLowerInvariant())  Microsoft_Extractor_GUI.exe" | Out-File '.\build\SHA256SUMS.txt' -Encoding ascii
+
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Microsoft_Extractor_GUI.exe
-          path: dist/Microsoft_Extractor_GUI.exe
+          name: MEG-Windows-x64
+          path: build/
+          retention-days: 30
+          if-no-files-found: error
