@@ -429,6 +429,131 @@ $script:exchangePermissions = @(
     @{ id = "e2a3a72e-5f79-4c64-b1b1-878b674786c9"; type = "Role" }  # Mail.ReadWrite
 )
 
+
+# Independent read-back: GET only, never repairs or grants permissions.
+Function Get-MegGraphPage {
+    param([string]$Uri, [string]$Endpoint, [scriptblock]$ReadRequest)
+    $base = [uri]$Endpoint
+    $seen = @{}
+    while ($Uri) {
+        $target = [uri]$Uri
+        if (-not $target.IsAbsoluteUri -or $target.Scheme -ne 'https' -or $target.Authority -ne $base.Authority -or $target.UserInfo -or $target.Fragment) {
+            throw 'Unexpected Graph pagination URL.'
+        }
+        if ($seen.ContainsKey($Uri) -or $seen.Count -ge 10000) { throw 'Graph pagination did not complete safely.' }
+        $seen[$Uri] = $true
+        $page = & $ReadRequest $Uri
+        if ($null -eq $page -or $null -eq $page.value) { throw 'Graph collection response missing value.' }
+        foreach ($item in $page.value) { $item }
+        $Uri = $page.'@odata.nextLink'
+    }
+}
+
+Function Test-MegPermissionReadback {
+    param(
+        [guid]$TenantId,
+        [guid]$ApplicationId,
+        [guid]$ApplicationObjectId,
+        [guid]$ServicePrincipalId,
+        [string]$Endpoint,
+        [object[]]$Resources,
+        [scriptblock]$ReadRequest = { param($Uri) Invoke-MgGraphRequest -Method GET -Uri $Uri -ErrorAction Stop },
+        [scriptblock]$ReadContext = { Get-MgContext -ErrorAction Stop }
+    )
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $roleStatus = 'Unverified'
+    $roleTemplate = '29232cdf-9323-42fd-ade2-1d097af3e4de'
+    $identityOK = $false
+    $note = ''
+    try {
+        $context = & $ReadContext
+        if (-not $context -or $context.TenantId -ne $TenantId.ToString()) { throw 'Authenticated tenant mismatch.' }
+        $app = & $ReadRequest "$Endpoint/v1.0/applications/$ApplicationObjectId"
+        $sp = & $ReadRequest "$Endpoint/v1.0/servicePrincipals/$ServicePrincipalId"
+        if ($app.id -ne $ApplicationObjectId.ToString() -or $app.appId -ne $ApplicationId.ToString() -or
+            $sp.id -ne $ServicePrincipalId.ToString() -or $sp.appId -ne $ApplicationId.ToString()) { throw 'Application or service principal identity mismatch.' }
+        if ($null -eq $app.requiredResourceAccess) { throw 'Application manifest was not returned.' }
+        $identityOK = $true
+    }
+    catch { $note = 'Identity or manifest read failed; verification unavailable.' }
+
+    $assignmentsOK = $false
+    $assignments = @()
+    if ($identityOK) {
+        try {
+            $assignments = @(Get-MegGraphPage -Uri "$Endpoint/v1.0/servicePrincipals/$ServicePrincipalId/appRoleAssignments" -Endpoint $Endpoint -ReadRequest $ReadRequest)
+            if (@($assignments | Where-Object { $_.principalId -ne $ServicePrincipalId.ToString() -or -not $_.resourceId -or -not $_.appRoleId }).Count) { throw 'Unexpected assignment response.' }
+            $assignmentsOK = $true
+        }
+        catch { $note = 'Application role assignment read incomplete; consent unverified.' }
+    }
+
+    $expectedKeys = @{}
+    $resolvedIds = @{}
+    foreach ($resource in $Resources) {
+        $resourceOK = $false
+        $resourceSp = $null
+        if ($identityOK) {
+            try {
+                $found = @(Get-MegGraphPage -Uri "$Endpoint/v1.0/servicePrincipals?%24filter=appId%20eq%20%27$($resource.AppId)%27&%24select=id,appId,appRoles" -Endpoint $Endpoint -ReadRequest $ReadRequest)
+                if ($found.Count -ne 1 -or $found[0].appId -ne $resource.AppId -or -not $found[0].id -or $null -eq $found[0].appRoles) { throw 'Resource identity or roles unavailable.' }
+                $resourceSp = $found[0]
+                $resolvedIds[$resourceSp.id] = $resource.Label
+                $resourceOK = $true
+            }
+            catch { Write-Verbose "Resource read unavailable: $($resource.Label)" }
+        }
+        foreach ($permission in $resource.Permissions) {
+            $id = [string]$permission.id
+            $manifest = 'Unverified'
+            $definition = 'Unverified'
+            $consent = 'Unverified'
+            $name = $id
+            if ($identityOK) {
+                $declared = @($app.requiredResourceAccess | Where-Object { $_.resourceAppId -eq $resource.AppId } | ForEach-Object { $_.resourceAccess } | Where-Object { $_.id -eq $id -and $_.type -eq 'Role' })
+                $manifest = if ($declared.Count) { 'Present' } else { 'Missing' }
+            }
+            if ($resourceOK) {
+                $key = "$($resourceSp.id)/$id"
+                $expectedKeys[$key] = $true
+                $defs = @($resourceSp.appRoles | Where-Object { $_.id -eq $id })
+                if ($defs.Count -eq 1) {
+                    $name = $defs[0].value
+                    $definition = if ($defs[0].isEnabled -eq $true -and $defs[0].allowedMemberTypes -contains 'Application') { 'Valid' } else { 'DisabledOrWrongType' }
+                } else { $definition = 'NotFoundOrAmbiguous' }
+                if ($assignmentsOK) {
+                    $grants = @($assignments | Where-Object { $_.resourceId -eq $resourceSp.id -and $_.appRoleId -eq $id })
+                    $consent = if ($grants.Count) { 'Granted' } else { 'Missing' }
+                }
+            }
+            $rows.Add([pscustomobject]@{ Resource = $resource.Label; RoleId = $id; Name = $name; Manifest = $manifest; Definition = $definition; Consent = $consent })
+        }
+    }
+    $extra = @()
+    if ($assignmentsOK) {
+        $extra = @($assignments | Where-Object { $resolvedIds.ContainsKey($_.resourceId) -and -not $expectedKeys.ContainsKey("$($_.resourceId)/$($_.appRoleId)") } | Select-Object resourceId,appRoleId)
+    }
+    if ($identityOK) {
+        try {
+            $roles = @(Get-MegGraphPage -Uri "$Endpoint/v1.0/directoryRoles?%24filter=roleTemplateId%20eq%20%27$roleTemplate%27" -Endpoint $Endpoint -ReadRequest $ReadRequest)
+            if ($roles.Count -eq 0) { $roleStatus = 'Missing' }
+            elseif ($roles.Count -eq 1 -and $roles[0].roleTemplateId -eq $roleTemplate -and $roles[0].id) {
+                $members = @(Get-MegGraphPage -Uri "$Endpoint/v1.0/directoryRoles/$($roles[0].id)/members" -Endpoint $Endpoint -ReadRequest $ReadRequest)
+                $roleStatus = if (@($members | Where-Object { $_.id -eq $ServicePrincipalId.ToString() }).Count) { 'Assigned' } else { 'Missing' }
+            }
+        }
+        catch { $roleStatus = 'Unverified' }
+    }
+    $verified = @($rows | Where-Object { $_.Manifest -eq 'Present' -and $_.Definition -eq 'Valid' -and $_.Consent -eq 'Granted' }).Count
+    [pscustomobject]@{
+        CheckedUtc = [datetime]::UtcNow.ToString('o'); TenantId = $TenantId.ToString(); ApplicationId = $ApplicationId.ToString()
+        ServicePrincipalId = $ServicePrincipalId.ToString(); IdentityVerified = $identityOK; AssignmentReadComplete = $assignmentsOK
+        Expected = $rows.Count; Verified = $verified; Permissions = @($rows.ToArray()); ExtraAssignments = $extra
+        ExchangeAdministrator = $roleStatus; Note = $note
+        Status = if ($identityOK -and $assignmentsOK -and $rows.Count -gt 0 -and $verified -eq $rows.Count -and $roleStatus -eq 'Assigned') { 'Verified' } else { 'NotVerified' }
+    }
+}
+
 Function Set-ApiPermissions {
     param (
         [string]$AppId
@@ -1235,6 +1360,29 @@ if ($appCreatedInThisSession) {
 else {
     Write-Log "Using existing application - skipping Exchange Administrator role assignment." -Level "INFO"
 }
+
+# ----------------------------------------
+# Read-only permission / consent / role verification (all setup paths)
+# ----------------------------------------
+try {
+    $verificationResources = @(
+        @{ Label = 'Graph'; AppId = $script:graphResourceAppId; Permissions = $script:graphPermissions },
+        @{ Label = 'Exchange'; AppId = $script:exchangeResourceAppId; Permissions = $script:exchangePermissions }
+    )
+    $verification = Test-MegPermissionReadback -TenantId $tenantId -ApplicationId $ApplicationId -ApplicationObjectId $appObjectId -ServicePrincipalId $servicePrincipal.id -Endpoint $GraphEndpoint -Resources $verificationResources
+    Write-Log "Independent read-back: $($verification.Verified)/$($verification.Expected) expected permission entries verified; Exchange Administrator: $($verification.ExchangeAdministrator); status: $($verification.Status)"
+    foreach ($entry in $verification.Permissions) {
+        $level = if ($entry.Manifest -eq 'Present' -and $entry.Definition -eq 'Valid' -and $entry.Consent -eq 'Granted') { 'INFO' } else { 'WARNING' }
+        Write-Log "$($entry.Resource) $($entry.Name) [$($entry.RoleId)]: manifest=$($entry.Manifest), definition=$($entry.Definition), consent=$($entry.Consent)" -Level $level
+    }
+    if ($verification.Note) { Write-Log $verification.Note -Level 'WARNING' }
+    foreach ($extra in $verification.ExtraAssignments) { Write-Log "Unexpected assignment on reviewed resource: $($extra.resourceId)/$($extra.appRoleId)" -Level 'WARNING' }
+    if ($verification.Status -ne 'Verified') { Write-Log 'Permission verification incomplete; do not assume collection readiness. No automatic repair attempted.' -Level 'WARNING' }
+    $reportPath = Join-Path $configDir ("permission-verification-{0}-{1}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [guid]::NewGuid().ToString('N'))
+    $verification | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $reportPath -Encoding UTF8 -ErrorAction Stop
+    Write-Log "Permission verification report: $reportPath"
+}
+catch { Write-Log 'Independent permission verification or report write failed; readiness remains unverified.' -Level 'WARNING' }
 
 # ----------------------------------------
 # Load Config Back In (for command generation)
