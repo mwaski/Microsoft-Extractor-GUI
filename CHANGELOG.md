@@ -1,0 +1,32 @@
+# Changelog
+
+Development history; these entries describe repository milestones, not published releases.
+
+## 0.1.7 — Branding and documentation
+- Consistent navy/cyan M.E.G. branding, embedded WPF icon, multi-resolution executable icon generated in CI, About tab and version display.
+- Updated README, quick start, user guide, troubleshooting and release checklist.
+- Collection report version follows the application version.
+
+## 0.1.6 — Collection reporting
+- Optional case and examiner metadata; per-phase JSON/HTML summaries, UTC timestamps, observed command outcomes and output statistics.
+- Conservative reporting, sanitized errors and non-overwrite behavior.
+
+## 0.1.5 — Health checks
+- Advisory readiness tab, local checks, optional read-only cloud checks and four-state reporting.
+
+## 0.1.4 — Code quality
+- Helper naming, cleanup safeguards, output contract and documented analyzer exceptions.
+
+## 0.1.3 — Security and authentication
+- Certificate and tenant identity safeguards, read-only permission read-back and diagnostic protection.
+
+## 0.1.2 — Error handling
+- Explicit failures, staging preservation and safer evidence transfer.
+
+## 0.1.1 — Automated quality
+- Offline regression tests and analyzer quality gate.
+
+## 0.1.0 — Build and release infrastructure
+- Windows x64 executable compilation, versioned artifacts, software checksums and tag-gated release workflow.
+
+Evidence hashing remains deferred. No release is implied by any of these entries.
