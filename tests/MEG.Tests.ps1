@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition','Protect-MegReportText','Get-MegReportOutput','Write-MegCollectionReport'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition','Protect-MegReportText','Get-MegReportOutput','Write-MegCollectionReport','ConvertTo-MegModuleStatusRow'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -846,5 +846,50 @@ Describe 'Branding and release documentation' {
             ($offset + $length) | Should -BeLessOrEqual $data.Length
             [BitConverter]::ToString($data,[int]$offset,8) | Should -BeExactly '89-50-4E-47-0D-0A-1A-0A'
         }
+    }
+}
+
+Describe 'Final GUI refinements' {
+    BeforeAll {
+        $literal = $script:xamlAst.Right.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $false)
+        [xml]$script:refinedLayout = $literal.Value
+    }
+    It 'keeps About last and preserves the validation controls within an expander' {
+        $tabs = @($script:refinedLayout.SelectNodes("//*[local-name()='TabControl' and @Name='tabMain']/*[local-name()='TabItem']"))
+        $tabs.Count | Should -Be 7
+        $tabs[-1].Header | Should -BeExactly 'About'
+        $panel = $script:refinedLayout.SelectSingleNode("//*[local-name()='Expander' and @Name='expValidation']")
+        $panel | Should -Not -BeNullOrEmpty
+        $panel.SelectSingleNode(".//*[@Name='txtErrors']") | Should -Not -BeNullOrEmpty
+        $panel.SelectSingleNode(".//*[@Name='txtWarnings']") | Should -Not -BeNullOrEmpty
+    }
+    It 'defines distinct health status colors without removing status text' {
+        $grid = $script:refinedLayout.SelectSingleNode("//*[@Name='gridHealthResults']")
+        $triggers = @($grid.SelectNodes(".//*[local-name()='DataTrigger']"))
+        $triggers.Count | Should -Be 4
+        foreach ($status in 'PASS','WARN','FAIL','UNVERIFIED') {
+            $grid.SelectSingleNode(".//*[local-name()='DataTrigger' and @Value='$status']") | Should -Not -BeNullOrEmpty
+        }
+    }
+    It 'retains the setup diagnostics and exposes a read-only module table' {
+        $grid = $script:refinedLayout.SelectSingleNode("//*[@Name='gridSetupStatus']")
+        $grid.IsReadOnly | Should -BeExactly 'True'
+        @($grid.SelectNodes(".//*[local-name()='DataGridTextColumn']")).Count | Should -Be 5
+        $script:refinedLayout.SelectSingleNode("//*[@Name='txtSetupCommands']") | Should -Not -BeNullOrEmpty
+    }
+    It 'does not imply an installed module is current when gallery lookup fails' {
+        $row = ConvertTo-MegModuleStatusRow -Status @{Name='Microsoft.Graph'; HighestInstalled='2.42.0'; Scope='AllUsers'; Status='GalleryUnreachable'; Latest=$null}
+        $row.Installed | Should -BeExactly '2.42.0'
+        $row.Scope | Should -BeExactly 'AllUsers'
+        $row.Latest | Should -BeExactly 'Unknown'
+        $row.Status | Should -BeExactly 'Gallery unreachable'
+    }
+    It 'distinguishes missing modules from available updates' {
+        $missing = ConvertTo-MegModuleStatusRow -Status @{Name='Microsoft.Graph.Beta'; Status='NotInstalled'}
+        $missing.Installed | Should -BeExactly 'Not detected'
+        $missing.Status | Should -BeExactly 'Not detected'
+        $update = ConvertTo-MegModuleStatusRow -Status @{Name='Example'; HighestInstalled='1.0'; Latest='2.0'; Status='UpdateAvailable'}
+        $update.Latest | Should -BeExactly '2.0'
+        $update.Status | Should -BeExactly 'Update available'
     }
 }
