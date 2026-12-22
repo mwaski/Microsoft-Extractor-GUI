@@ -37,7 +37,7 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
 
 ### Maintainer release process
 
-The application version is defined once in the main PowerShell script as the MegVersion script variable. Update it using a pull request (major.minor.patch), confirm the build and checksum verification jobs pass, and test the executable on Windows before merging. Then create and push a matching tag on the tested main commit, for example:
+The application version is defined in the main PowerShell script as the MegVersion script variable and mirrored in the embedded installer's ScriptVersion variable. Update both to the same major.minor.patch value using a pull request, confirm the build and checksum verification jobs pass, and test the executable on Windows before merging. Then create and push a matching tag on the tested main commit, for example:
 
 ```bash
 git checkout main
@@ -46,7 +46,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The existing build workflow compiles the tagged version, checks the Windows file version, verifies the downloaded checksum, and publishes the executable and checksum with generated release notes. A mismatched tag fails the build. Pull requests and ordinary main pushes never publish releases. GitHub Actions artifacts are temporary; published release assets remain available until removed. The example version is the initial proposed application version, not the embedded installer version.
+The existing build workflow compiles the tagged version, checks the Windows file version, verifies the downloaded checksum, and publishes the executable and checksum with generated release notes. A mismatched tag fails the build. Pull requests and ordinary main pushes never publish releases. GitHub Actions artifacts are temporary; published release assets remain available until removed. The example tag is illustrative; use the actual synchronized application and installer version.
 
 ## Requirements
 
@@ -129,7 +129,7 @@ Setup assigns the following **application** (app-only) permissions and grants ad
 
 ## Development and automated tests
 
-Every PR, main build and release-tag build runs offline Pester regression tests and PSScriptAnalyzer before compilation. Tests parse the source and embedded installer, validate XAML structure, exercise collection parameter formatting and read synthetic tenant configurations in Pester's temporary TestDrive. They do not launch the GUI, authenticate to Microsoft 365, or modify a real tenant.
+Every PR, main build and release-tag build runs offline Pester regression tests and PSScriptAnalyzer before compilation. Tests parse the source and embedded installer, require matching version declarations, validate XAML structure, exercise collection parameter formatting and read synthetic tenant configurations in Pester's temporary TestDrive. They do not launch the GUI, authenticate to Microsoft 365, or modify a real tenant.
 
 To run the same checks locally in Windows PowerShell 5.1:
 
