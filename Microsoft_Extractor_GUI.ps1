@@ -2802,6 +2802,7 @@ function Add-WrappedCmdlet {
     $requestEsc = Format-MegLiteral (Protect-MegReportText $Line)
     $reportLabel = Format-MegLiteral (Protect-MegReportText $Label)
     [void]$Sb.AppendLine("if (`$null -eq `$script:megCommandResults) { `$script:megCommandResults = @() }")
+    [void]$Sb.AppendLine("# MEG-REPORT-COMMAND")
     [void]$Sb.AppendLine("`$megCommandStart = [datetime]::UtcNow")
     [void]$Sb.AppendLine("`$megCommandStatus = 'CompletedWithoutReportedError'")
     [void]$Sb.AppendLine("try {")
@@ -3037,6 +3038,9 @@ function Get-CommandText {
     $controls.txtWarnings.Text = ($warns -join [Environment]::NewLine)
     [pscustomobject]@{
         Preview = $previewSb.ToString()
+        TenantId = $tenantId
+        AppId = $appId
+        OutputRoot = $outputRoot
         Graph   = $graphSb.ToString()
         Exo     = $exoSb.ToString()
     }
@@ -3075,14 +3079,12 @@ function Format-StagedCommand {
     }
     [void]$sb.AppendLine("`$megPhaseStart = [datetime]::UtcNow")
     [void]$sb.AppendLine("`$script:megCommandResults = @()")
+    $plannedCount = [regex]::Matches($Body, '(?m)^# MEG-REPORT-COMMAND\r?$').Count
     [void]$sb.AppendLine("try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction Stop } catch { Write-Warning `"Execution policy change failed: `$(`$_.Exception.Message)`" }")
     [void]$sb.AppendLine("if (`$PSVersionTable.PSEdition -eq 'Core') {")
     [void]$sb.AppendLine("    # Make Windows PowerShell CurrentUser modules visible when running under pwsh")
     [void]$sb.AppendLine("    `$winPsUserModules = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'")
     [void]$sb.AppendLine("    if ((Test-Path `$winPsUserModules) -and `$env:PSModulePath -notlike `"*`$winPsUserModules*`") { `$env:PSModulePath += ';' + `$winPsUserModules }")
-    [void]$sb.AppendLine("}")
-    [void]$sb.AppendLine("foreach (`$m in $moduleList) {")
-    [void]$sb.AppendLine("    try { Import-Module `$m -ErrorAction Stop } catch { Write-Host `"[ERROR] Could not import `$m : `$(`$_.Exception.Message)`" -ForegroundColor Red; throw }")
     [void]$sb.AppendLine("}")
     [void]$sb.AppendLine("`$runStamp   = $(Format-MegLiteral $RunStamp)")
     [void]$sb.AppendLine("`$tenantDir  = $tenantDirLit")
@@ -3092,9 +3094,12 @@ function Format-StagedCommand {
     [void]$sb.AppendLine("if (Test-Path -LiteralPath `$stagingDir -ErrorAction Stop) { throw `"Staging directory already exists: `$stagingDir`" }")
     [void]$sb.AppendLine("New-Item -ItemType Directory -Path `$stagingDir -ErrorAction Stop | Out-Null")
     [void]$sb.AppendLine("New-Item -ItemType Directory -Path `$finalDir   -Force | Out-Null")
-    [void]$sb.AppendLine("Set-Location -LiteralPath `$stagingDir -ErrorAction Stop")
     [void]$sb.AppendLine("`$script:m365Failures = @()")
     [void]$sb.AppendLine("try {")
+    [void]$sb.AppendLine("foreach (`$m in $moduleList) {")
+    [void]$sb.AppendLine("    try { Import-Module `$m -ErrorAction Stop } catch { Write-Host `"[ERROR] Could not import `$m : `$(`$_.Exception.Message)`" -ForegroundColor Red; throw }")
+    [void]$sb.AppendLine("}")
+    [void]$sb.AppendLine("Set-Location -LiteralPath `$stagingDir -ErrorAction Stop")
     [void]$sb.Append($Body)
     [void]$sb.AppendLine("} catch {")
     [void]$sb.AppendLine("    `$script:m365Failures += 'Phase initialization or cleanup'")
@@ -3120,7 +3125,7 @@ function Format-StagedCommand {
     [void]$sb.AppendLine("    try {")
     [void]$sb.AppendLine("        `$megOutput = Get-MegReportOutput -Path `$finalDir")
     [void]$sb.AppendLine("        `$megEnd = [datetime]::UtcNow")
-    [void]$sb.AppendLine("        `$megReport = [ordered]@{ SchemaVersion = 1; ToolVersion = '0.1.6'; CollectionId = `$runStamp; Phase = '$Phase'; CaseReference = $(Format-MegLiteral (Protect-MegReportText $CaseReference)); Examiner = $(Format-MegLiteral (Protect-MegReportText $Examiner)); ConfiguredTenantId = $(Format-MegLiteral ([string]$controls.txtTenantId.Text)); ConfiguredAppId = $(Format-MegLiteral ([string]$controls.txtAppId.Text)); StartedUtc = `$megPhaseStart.ToString('o'); EndedUtc = `$megEnd.ToString('o'); DurationSeconds = [math]::Round((`$megEnd - `$megPhaseStart).TotalSeconds,3); Runtime = `$PSVersionTable.PSVersion.ToString(); Modules = @(Get-Module | ForEach-Object { [pscustomobject]@{ Name = `$_.Name; Version = `$_.Version.ToString() } }); Commands = @(`$script:megCommandResults); Failures = @(`$script:m365Failures | ForEach-Object { Protect-MegReportText `$_ }); Output = `$megOutput; StagingRemains = (Test-Path -LiteralPath `$stagingDir); Status = if (`$script:m365Failures.Count -or -not `$megOutput.EnumerationComplete) { 'IncompleteOrErrors' } else { 'NoReportedErrors' }; Completeness = 'Not independently verified'; Integrity = 'Not assessed' }")
+    [void]$sb.AppendLine("        `$megReport = [ordered]@{ SchemaVersion = 1; ToolVersion = '0.1.6'; CollectionId = `$runStamp; Phase = '$Phase'; CaseReference = $(Format-MegLiteral (Protect-MegReportText $CaseReference)); Examiner = $(Format-MegLiteral (Protect-MegReportText $Examiner)); ConfiguredTenantId = $(Format-MegLiteral ([string]$controls.txtTenantId.Text)); ConfiguredAppId = $(Format-MegLiteral ([string]$controls.txtAppId.Text)); StartedUtc = `$megPhaseStart.ToString('o'); EndedUtc = `$megEnd.ToString('o'); DurationSeconds = [math]::Round((`$megEnd - `$megPhaseStart).TotalSeconds,3); Runtime = `$PSVersionTable.PSVersion.ToString(); Modules = @(Get-Module | ForEach-Object { [pscustomobject]@{ Name = `$_.Name; Version = `$_.Version.ToString() } }); PlannedCommandCount = $plannedCount; NotAttemptedCount = [math]::Max(0, $plannedCount - `$script:megCommandResults.Count); Commands = @(`$script:megCommandResults); Failures = @(`$script:m365Failures | ForEach-Object { Protect-MegReportText `$_ }); Output = `$megOutput; StagingRemains = (Test-Path -LiteralPath `$stagingDir); Status = if (`$script:m365Failures.Count -or -not `$megOutput.EnumerationComplete -or `$script:megCommandResults.Count -lt $plannedCount) { 'IncompleteOrErrors' } else { 'NoReportedErrors' }; Completeness = 'Not independently verified'; Integrity = 'Not assessed' }")
     [void]$sb.AppendLine("        Write-MegCollectionReport -Path `$finalDir -Report `$megReport")
     [void]$sb.AppendLine("    } catch {")
     [void]$sb.AppendLine("        `$script:m365Failures += 'Collection report generation failed'")
@@ -3845,6 +3850,11 @@ $controls.btnExecute.Add_Click({
     if (-not $script:lastBuildResult -or
         (-not $script:lastBuildResult.Graph -and -not $script:lastBuildResult.Exo)) {
         $controls.txtErrors.Text = 'Nothing to execute - click Build Commands first.'
+        return
+    }
+
+    if ($script:lastBuildResult.TenantId -ne $controls.txtTenantId.Text -or $script:lastBuildResult.AppId -ne $controls.txtAppId.Text -or $script:lastBuildResult.OutputRoot -ne $controls.txtOutputDir.Text) {
+        $controls.txtErrors.Text = 'Tenant or output changed. Build Commands again before executing.'
         return
     }
 
