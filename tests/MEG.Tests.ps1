@@ -1,0 +1,133 @@
+BeforeAll {
+    $sourcePath = Join-Path (Split-Path $PSScriptRoot -Parent) 'Microsoft_Extractor_GUI.ps1'
+    $tokens = $null
+    $script:parseErrors = $null
+    $script:ast = [System.Management.Automation.Language.Parser]::ParseFile($sourcePath, [ref]$tokens, [ref]$script:parseErrors)
+    if ($script:parseErrors.Count) { throw ($script:parseErrors | Out-String) }
+
+    # Import only explicitly reviewed, offline helper definitions. Never dot-source
+    # the application, which starts WPF and has tenant-management capabilities.
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs'
+    foreach ($name in $helpers) {
+        $nodes = @($script:ast.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+        }, $false))
+        if ($nodes.Count -ne 1) { throw "Expected exactly one function: $name" }
+        . ([scriptblock]::Create($nodes[0].Extent.Text))
+    }
+
+    $script:installerAst = $script:ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $node.Left.Extent.Text -eq '$installerScriptText'
+    }, $false)
+    $script:xamlAst = $script:ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $node.Left.Extent.Text -eq '[xml]$xaml'
+    }, $false)
+}
+
+Describe 'Application structure' {
+    It 'parses without errors' {
+        $script:parseErrors.Count | Should -Be 0
+    }
+
+    It 'contains exactly one application version' {
+        $source = $script:ast.Extent.Text
+        $matchesFound = [regex]::Matches($source, '(?m)^\$script:MegVersion = ''(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)''\r?$')
+        $matchesFound.Count | Should -Be 1
+    }
+
+    It 'contains a syntactically valid embedded installer' {
+        $script:installerAst | Should -Not -BeNullOrEmpty
+        $literal = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        $literal | Should -Not -BeNullOrEmpty
+        $t = $null
+        $e = $null
+        [void][System.Management.Automation.Language.Parser]::ParseInput($literal.Value, [ref]$t, [ref]$e)
+        $e.Count | Should -Be 0
+    }
+
+    It 'contains valid XAML with unique named controls' {
+        $script:xamlAst | Should -Not -BeNullOrEmpty
+        $literal = $script:xamlAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        [xml]$layout = $literal.Value
+        $layout.DocumentElement.LocalName | Should -Be 'Window'
+        $names = @($layout.SelectNodes("//*[@*[local-name()='Name']]") | ForEach-Object { $_.GetAttribute('Name') } | Where-Object { $_ })
+        $names.Count | Should -BeGreaterThan 0
+        @($names | Group-Object | Where-Object Count -gt 1).Count | Should -Be 0
+    }
+}
+
+Describe 'Collection input formatting' {
+    It 'splits mixed delimiters and strips pasted quotes' {
+        $actual = Split-MultiValue ' "alpha", beta; gamma '
+        $actual.Count | Should -Be 3
+        ($actual -join '|') | Should -Be 'alpha|beta|gamma'
+    }
+
+    It 'preserves a single value as an array' {
+        $actual = Split-MultiValue 'alice@example.com'
+        ($actual -is [array]) | Should -BeTrue
+        $actual[0] | Should -Be 'alice@example.com'
+    }
+
+    It 'returns an empty array for blank input' {
+        (Split-MultiValue ' , ; ').Count | Should -Be 0
+    }
+
+    It 'preserves spaces in comma-only operation names' {
+        $actual = Split-MultiValue 'Add user.,Reset user password.' -CommaOnly
+        ($actual -join '|') | Should -Be 'Add user.|Reset user password.'
+    }
+
+    It 'normalizes message IDs with angle brackets' {
+        Format-InternetMessageId ' <abc@example.com> ' | Should -Be '<abc@example.com>'
+        Format-InternetMessageId 'abc@example.com' | Should -Be '<abc@example.com>'
+    }
+
+    It 'returns an empty string for blank message IDs' {
+        Format-InternetMessageId ' ' | Should -Be ''
+    }
+
+    It 'formats comma-string parameters' {
+        Format-CommaString @('alice','bob') | Should -Be '"alice,bob"'
+    }
+
+    It 'formats array parameters' {
+        Format-PsArray @('alice','bob') | Should -Be '"alice","bob"'
+    }
+}
+
+Describe 'Offline tenant discovery' {
+    It 'returns no tenants when the root does not exist' {
+        @(Get-TenantConfigs (Join-Path $TestDrive 'missing')).Count | Should -Be 0
+    }
+
+    It 'reads a complete config and identifies missing fields' {
+        $dir = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'complete/Config') -Force
+        '{"AppId":"fake-app","TenantId":"fake-tenant","CertificateThumbprint":"fake-thumbprint","PrimaryDomain":"example.invalid"}' |
+            Set-Content (Join-Path $dir.FullName 'm365Config.json')
+        $partial = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'partial/Config') -Force
+        '{"AppId":"fake-app"}' | Set-Content (Join-Path $partial.FullName 'm365Config.json')
+        $result = @(Get-TenantConfigs $TestDrive)
+        ($result | Where-Object FolderName -eq 'complete').MissingFields.Count | Should -Be 0
+        ($result | Where-Object FolderName -eq 'partial').MissingFields | Should -Contain 'TenantId'
+    }
+
+    It 'reports malformed JSON rather than silently ignoring it' {
+        $dir = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'broken/Config') -Force
+        '{not-json' | Set-Content (Join-Path $dir.FullName 'm365Config.json')
+        $result = Get-TenantConfigs $TestDrive | Where-Object FolderName -eq 'broken'
+        $result.ParseError | Should -Not -BeNullOrEmpty
+        $result.MissingFields | Should -Contain '*** PARSE ERROR ***'
+    }
+}
