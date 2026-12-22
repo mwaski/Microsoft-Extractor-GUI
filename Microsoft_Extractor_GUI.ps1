@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.1.2'
+$script:MegVersion = '0.1.3'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.1.2"
+$ScriptVersion = "0.1.3"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -350,8 +350,11 @@ try {
         Write-Host "Using Tenant ID as domain: $PrimaryDomain"
     }
 
+    if ($tenantId -ne $context.TenantId) { throw "Discovered tenant does not match authenticated tenant." }
     Write-Host "Final Tenant ID: $tenantId"
     Write-Host "Final Primary Domain: $PrimaryDomain"
+    $confirmation = Read-Host "Type the tenant ID shown above to authorize provisioning in this tenant"
+    if ($confirmation -ne $tenantId) { throw "Tenant confirmation did not match; provisioning cancelled." }
 }
 catch {
     Write-Host "Failed to retrieve tenant information: $($_.Exception.Message)"
@@ -699,10 +702,10 @@ try {
         -Subject "CN=$appName" `
         -KeyAlgorithm RSA `
         -KeyLength 2048 `
-        -KeyExportPolicy Exportable `
+        -KeyExportPolicy NonExportable `
         -HashAlgorithm SHA256 `
         -Provider "Microsoft Enhanced RSA and AES Cryptographic Provider" `
-        -NotAfter (Get-Date).AddDays(30)
+        -NotAfter (Get-Date).AddDays(30) -ErrorAction Stop
     Write-Log "Self-signed certificate created successfully. Thumbprint: $($cert.Thumbprint)"
 }
 catch {
@@ -715,7 +718,7 @@ $certPath = Join-Path -Path $configDir -ChildPath $certFilename
 
 Write-Log "Exporting the certificate to: $certPath"
 try {
-    Export-Certificate -Cert $cert -FilePath $certPath
+    Export-Certificate -Cert $cert -FilePath $certPath -ErrorAction Stop
     if (-not (Test-Path -Path $certPath)) {
         Write-Log "Failed to export the .cer file. Exiting..." -Level "ERROR"
         return
@@ -1037,7 +1040,8 @@ catch {
     if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
         Write-Log "Error details: $($_.ErrorDetails.Message)" -Level "ERROR"
     }
-    Write-Log "You may need to manually add the certificate to the application." -Level "WARNING"
+    Write-Log "Certificate upload failed; existing configuration will not be replaced." -Level "ERROR"
+    throw
 }
 
 # ----------------------------------------
@@ -3410,13 +3414,12 @@ $controls.btnUninstall.Add_Click({
     $domainLabel  = if ($t.PrimaryDomain) { $t.PrimaryDomain } else { $t.FolderName }
 
     $confirm = [System.Windows.MessageBox]::Show(
-        ("Uninstall the M365 App from tenant '{0}'?`r`n`r`nThis will:`r`n  - Delete the Azure AD application (AppId {1})`r`n  - Delete the local folder '{2}'`r`n`r`nThe service principal is left in place. This cannot be undone." -f $domainLabel, $t.AppId, $tenantFolder),
+        ("Uninstall the M365 App from tenant '{0}'?`r`n`r`nThis deletes the Azure AD application (AppId {1}).`r`nAll local configuration and evidence in '{2}' will be retained.`r`nCloud deletion cannot be undone." -f $domainLabel, $t.AppId, $tenantFolder),
         'Confirm Uninstall',
         [System.Windows.MessageBoxButton]::YesNo,
         [System.Windows.MessageBoxImage]::Warning)
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
-    $tenantFolderLit = $tenantFolder.Replace("'", "''")
     $appIdLit        = $t.AppId.Replace("'", "''")
     $tenantIdLit     = $t.TenantId.Replace("'", "''")
     $thumbLit        = $t.CertificateThumbprint.Replace("'", "''")
@@ -3425,7 +3428,7 @@ $controls.btnUninstall.Add_Click({
     $uninstallScript = @"
 `$ErrorActionPreference = 'Continue'
 Write-Host '============================================================'
-Write-Host "Uninstall M365 App - tenant '$domainLit'"
+Write-Host 'Uninstall M365 App - tenant $domainLit'
 Write-Host '============================================================'
 
 try {
@@ -3442,6 +3445,8 @@ catch {
 Write-Host 'Connecting to Microsoft Graph (cert auth, app-only)...'
 try {
     Connect-MgGraph -ClientId '$appIdLit' -TenantId '$tenantIdLit' -CertificateThumbprint '$thumbLit' -NoWelcome -ErrorAction Stop
+    `$context = Get-MgContext -ErrorAction Stop
+    if (-not `$context -or `$context.TenantId -ne '$tenantIdLit' -or `$context.ClientId -ne '$appIdLit') { throw 'Authenticated tenant or application mismatch; uninstall aborted.' }
     Write-Host '  [OK] Connected as the application (no user sign-in).' -ForegroundColor Green
 }
 catch {
@@ -3485,21 +3490,7 @@ catch {
 try { Disconnect-MgGraph -ErrorAction Stop | Out-Null } catch { Write-Warning "Graph disconnect failed: `$(`$_.Exception.Message)" }
 
 Write-Host ''
-Write-Host "Removing local folder '$tenantFolderLit'..."
-try {
-    if (Test-Path -LiteralPath '$tenantFolderLit') {
-        Remove-Item -LiteralPath '$tenantFolderLit' -Recurse -Force -ErrorAction Stop
-        Write-Host '  [OK] Folder removed.' -ForegroundColor Green
-    } else {
-        Write-Host '  [INFO] Folder does not exist - nothing to remove.'
-    }
-}
-catch {
-    Write-Host "[ERROR] Folder removal failed: `$(`$_.Exception.Message)" -ForegroundColor Red
-}
-
-Write-Host ''
-Write-Host 'Done. Return to the GUI and click Refresh.'
+Write-Host 'Local configuration and evidence retained. Review the cloud operation result above.'
 Read-Host 'Press Enter to close'
 "@
 
