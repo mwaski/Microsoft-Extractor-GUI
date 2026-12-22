@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs','Add-WrappedCmdlet'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs','Add-WrappedCmdlet','Wrap-WithStaging'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -191,5 +191,60 @@ Describe 'Error handling regressions' {
         finally {
             Remove-Variable m365Failures -Scope Script -ErrorAction SilentlyContinue
         }
+    }
+}
+
+Describe 'Generated collection lifecycle' {
+    BeforeEach {
+        $ConfigRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $tenant = Join-Path $ConfigRoot 'tenant'
+        $output = Join-Path $ConfigRoot 'output'
+        New-Item -ItemType Directory -Path $tenant -Force | Out-Null
+        $controls = @{
+            cmbTenant = @{ SelectedIndex = 0 }
+            txtOutputDir = @{ Text = $output }
+        }
+        $script:tenantConfigs = @(@{ FolderName = 'tenant' })
+        $stamp = 'offline-test'
+        # Stub environment-only setup; never load real modules or change policy.
+        Mock Import-Module {}
+        Mock Set-ExecutionPolicy {}
+        $originalLocation = Get-Location
+    }
+
+    AfterEach {
+        Set-Location -LiteralPath $originalLocation.Path
+        Remove-Variable tenantConfigs,m365Failures,megTestCollected -Scope Script -ErrorAction SilentlyContinue
+    }
+
+    It 'does not collect after a simulated authentication failure' {
+        $script:megTestCollected = $false
+        $body = "Write-Error 'synthetic authentication failure'" + [Environment]::NewLine + '$script:megTestCollected = $true' + [Environment]::NewLine
+        $generated = Wrap-WithStaging -Body $body -Phase Graph -RunStamp $stamp
+        { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
+        $script:megTestCollected | Should -BeFalse
+        $script:m365Failures | Should -Contain 'Phase initialization or cleanup'
+    }
+
+    It 'preserves both files when a destination collision occurs' {
+        $final = Join-Path $output "$stamp\Graph"
+        New-Item -ItemType Directory -Path $final -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $final 'evidence.txt') -Value 'original'
+        $body = "Set-Content -LiteralPath 'evidence.txt' -Value 'new evidence'" + [Environment]::NewLine
+        $generated = Wrap-WithStaging -Body $body -Phase Graph -RunStamp $stamp
+        { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
+        (Get-Content -LiteralPath (Join-Path $final 'evidence.txt')) | Should -BeExactly 'original'
+        (Get-Content -LiteralPath (Join-Path $tenant "_staging\${stamp}_Graph\evidence.txt")) | Should -BeExactly 'new evidence'
+        $script:m365Failures | Should -Contain 'Evidence transfer failed'
+    }
+
+    It 'reports incomplete collection while retaining successfully collected output' {
+        $sb = New-Object System.Text.StringBuilder
+        Add-WrappedCmdlet -Sb $sb -Label 'failed command' -Line 'Write-Error "synthetic failure"'
+        Add-WrappedCmdlet -Sb $sb -Label 'successful command' -Line 'Set-Content -LiteralPath "evidence.txt" -Value "collected"'
+        $generated = Wrap-WithStaging -Body $sb.ToString() -Phase Exo -RunStamp $stamp
+        { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
+        $script:m365Failures | Should -Contain 'failed command'
+        (Get-Content -LiteralPath (Join-Path $output "$stamp\Exo\evidence.txt")) | Should -BeExactly 'collected'
     }
 }
