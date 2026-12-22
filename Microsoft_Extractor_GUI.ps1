@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$NewCert,
     [switch]$Help,
     [switch]$ShowConsole,
@@ -8,7 +8,7 @@ param(
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.1.0'
+$script:MegVersion = '0.1.1'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "2.0"
+$ScriptVersion = "0.1.1"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -2034,14 +2034,15 @@ function Get-TenantConfigs {
     if (-not (Test-Path -Path $Root)) { return $result }
 
     Get-ChildItem -Path $Root -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-        $cfg = Join-Path $_.FullName 'Config\m365Config.json'
+        $folder = $_
+        $cfg = Join-Path $folder.FullName 'Config\m365Config.json'
         if (Test-Path -Path $cfg) {
             try {
-                $json = Get-Content -Path $cfg -Raw | ConvertFrom-Json
+                $json = Get-Content -LiteralPath $cfg -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
                 $required = 'AppId','TenantId','CertificateThumbprint','PrimaryDomain'
                 $missing  = $required | Where-Object { -not $json.PSObject.Properties[$_] }
                 $result += [pscustomobject]@{
-                    FolderName            = $_.Name
+                    FolderName            = $folder.Name
                     ConfigPath            = $cfg
                     AppId                 = $json.AppId
                     TenantId              = $json.TenantId
@@ -2051,7 +2052,7 @@ function Get-TenantConfigs {
                 }
             } catch {
                 $result += [pscustomobject]@{
-                    FolderName    = $_.Name
+                    FolderName    = $folder.Name
                     ConfigPath    = $cfg
                     ParseError    = $_.Exception.Message
                     MissingFields = @('*** PARSE ERROR ***')

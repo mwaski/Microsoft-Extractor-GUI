@@ -12,7 +12,39 @@ permissions:
   contents: read
 
 jobs:
+  quality:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned test tools
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-PackageProvider -Name NuGet -Force -Scope CurrentUser
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
+
+      - name: Run offline quality checks
+        run: .\tests\Invoke-QualityChecks.ps1
+
+      - name: Upload quality reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MEG-quality-reports
+          path: test-results/
+          retention-days: 30
+          if-no-files-found: warn
+
   build:
+    needs: quality
     outputs:
       version: ${{ steps.version.outputs.version }}
     runs-on: windows-latest
