@@ -2763,7 +2763,9 @@ function Get-MegReportOutput {
     $count = 0; [long]$bytes = 0; $complete = $true
     try {
         $pending = New-Object 'System.Collections.Generic.Stack[string]'
-        $pending.Push($Path)
+        $root = Get-Item -LiteralPath $Path -ErrorAction Stop
+        if (-not $root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Output root is not an ordinary directory.' }
+        $pending.Push($root.FullName)
         while ($pending.Count) {
             foreach ($item in @(Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop)) {
                 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $complete = $false; continue }
@@ -2806,7 +2808,7 @@ function Add-WrappedCmdlet {
     [void]$Sb.AppendLine("`$megCommandStart = [datetime]::UtcNow")
     [void]$Sb.AppendLine("`$megCommandStatus = 'CompletedWithoutReportedError'")
     [void]$Sb.AppendLine("try {")
-    [void]$Sb.AppendLine("    Write-Host ('[RUN] ' + $labelEsc) -ForegroundColor Cyan")
+    [void]$Sb.AppendLine("    Write-Host ('[RUN] ' + $reportLabel) -ForegroundColor Cyan")
     [void]$Sb.AppendLine("    $Line")
     [void]$Sb.AppendLine("} catch {")
     [void]$Sb.AppendLine("    `$megCommandStatus = 'Failed'")
@@ -3041,6 +3043,8 @@ function Get-CommandText {
         TenantId = $tenantId
         AppId = $appId
         OutputRoot = $outputRoot
+        CertificateThumbprint = $thumbprint
+        PrimaryDomain = $domain
         Graph   = $graphSb.ToString()
         Exo     = $exoSb.ToString()
     }
@@ -3097,13 +3101,13 @@ function Format-StagedCommand {
     [void]$sb.AppendLine("`$script:m365Failures = @()")
     [void]$sb.AppendLine("try {")
     [void]$sb.AppendLine("foreach (`$m in $moduleList) {")
-    [void]$sb.AppendLine("    try { Import-Module `$m -ErrorAction Stop } catch { Write-Host `"[ERROR] Could not import `$m : `$(`$_.Exception.Message)`" -ForegroundColor Red; throw }")
+    [void]$sb.AppendLine("    try { Import-Module `$m -ErrorAction Stop } catch { Write-Host `"[ERROR] Could not import `$m; raw diagnostic omitted.`" -ForegroundColor Red; throw }")
     [void]$sb.AppendLine("}")
     [void]$sb.AppendLine("Set-Location -LiteralPath `$stagingDir -ErrorAction Stop")
     [void]$sb.Append($Body)
     [void]$sb.AppendLine("} catch {")
     [void]$sb.AppendLine("    `$script:m365Failures += 'Phase initialization or cleanup'")
-    [void]$sb.AppendLine("    Write-Host `"[ERROR] Phase failed: `$(`$_.Exception.Message)`" -ForegroundColor Red")
+    [void]$sb.AppendLine("    Write-Host '[ERROR] Phase failed; raw diagnostic omitted.' -ForegroundColor Red")
     [void]$sb.AppendLine("} finally {")
     [void]$sb.AppendLine("    try {")
     [void]$sb.AppendLine("    Set-Location -LiteralPath `$tenantDir -ErrorAction Stop")
@@ -3120,10 +3124,12 @@ function Format-StagedCommand {
     [void]$sb.AppendLine("    }")
     [void]$sb.AppendLine("    } catch {")
     [void]$sb.AppendLine("        `$script:m365Failures += 'Evidence transfer failed'")
-    [void]$sb.AppendLine("        Write-Host `"[ERROR] Evidence transfer failed; inspect staging directory `$stagingDir : `$(`$_.Exception.Message)`" -ForegroundColor Red")
+    [void]$sb.AppendLine("        Write-Host `"[ERROR] Evidence transfer failed; inspect staging directory `$stagingDir. Raw diagnostic omitted.`" -ForegroundColor Red")
     [void]$sb.AppendLine("    }")
     [void]$sb.AppendLine("    try {")
     [void]$sb.AppendLine("        `$megOutput = Get-MegReportOutput -Path `$finalDir")
+    [void]$sb.AppendLine("        if (-not `$megOutput.EnumerationComplete) { `$script:m365Failures += 'Output enumeration incomplete' }")
+    [void]$sb.AppendLine("        if (`$script:megCommandResults.Count -lt $plannedCount) { `$script:m365Failures += 'Not all planned commands attempted' }")
     [void]$sb.AppendLine("        `$megEnd = [datetime]::UtcNow")
     [void]$sb.AppendLine("        `$megReport = [ordered]@{ SchemaVersion = 1; ToolVersion = '0.1.6'; CollectionId = `$runStamp; Phase = '$Phase'; CaseReference = $(Format-MegLiteral (Protect-MegReportText $CaseReference)); Examiner = $(Format-MegLiteral (Protect-MegReportText $Examiner)); ConfiguredTenantId = $(Format-MegLiteral ([string]$controls.txtTenantId.Text)); ConfiguredAppId = $(Format-MegLiteral ([string]$controls.txtAppId.Text)); StartedUtc = `$megPhaseStart.ToString('o'); EndedUtc = `$megEnd.ToString('o'); DurationSeconds = [math]::Round((`$megEnd - `$megPhaseStart).TotalSeconds,3); Runtime = `$PSVersionTable.PSVersion.ToString(); Modules = @(Get-Module | ForEach-Object { [pscustomobject]@{ Name = `$_.Name; Version = `$_.Version.ToString() } }); PlannedCommandCount = $plannedCount; NotAttemptedCount = [math]::Max(0, $plannedCount - `$script:megCommandResults.Count); Commands = @(`$script:megCommandResults); Failures = @(`$script:m365Failures | ForEach-Object { Protect-MegReportText `$_ }); Output = `$megOutput; StagingRemains = (Test-Path -LiteralPath `$stagingDir); Status = if (`$script:m365Failures.Count -or -not `$megOutput.EnumerationComplete -or `$script:megCommandResults.Count -lt $plannedCount) { 'IncompleteOrErrors' } else { 'NoReportedErrors' }; Completeness = 'Not independently verified'; Integrity = 'Not assessed' }")
     [void]$sb.AppendLine("        Write-MegCollectionReport -Path `$finalDir -Report `$megReport")
@@ -3135,7 +3141,7 @@ function Format-StagedCommand {
     [void]$sb.AppendLine("    if (`$script:m365Failures.Count -gt 0) {")
     [void]$sb.AppendLine("        Write-Host ''")
     [void]$sb.AppendLine("        Write-Host `"[SUMMARY] `$(`$script:m365Failures.Count) failure(s) recorded in $Phase phase:`" -ForegroundColor Yellow")
-    [void]$sb.AppendLine("        `$script:m365Failures | ForEach-Object { Write-Host `"  - `$_`" -ForegroundColor Yellow }")
+    [void]$sb.AppendLine("        `$script:m365Failures | ForEach-Object { Write-Host ('  - ' + (Protect-MegReportText `$_)) -ForegroundColor Yellow }")
     [void]$sb.AppendLine("        throw 'Collection phase incomplete; review errors and retained staging files.'")
     [void]$sb.AppendLine("    } else {")
     [void]$sb.AppendLine("        Write-Host `"[SUMMARY] All $Phase cmdlets completed without reported errors; validate collection completeness separately.`" -ForegroundColor Green")
@@ -3853,7 +3859,7 @@ $controls.btnExecute.Add_Click({
         return
     }
 
-    if ($script:lastBuildResult.TenantId -ne $controls.txtTenantId.Text -or $script:lastBuildResult.AppId -ne $controls.txtAppId.Text -or $script:lastBuildResult.OutputRoot -ne $controls.txtOutputDir.Text) {
+    if ($script:lastBuildResult.TenantId -ne $controls.txtTenantId.Text -or $script:lastBuildResult.AppId -ne $controls.txtAppId.Text -or $script:lastBuildResult.OutputRoot -ne $controls.txtOutputDir.Text -or $script:lastBuildResult.CertificateThumbprint -ne $controls.txtThumbprint.Text -or $script:lastBuildResult.PrimaryDomain -ne $controls.txtDomain.Text) {
         $controls.txtErrors.Text = 'Tenant or output changed. Build Commands again before executing.'
         return
     }
