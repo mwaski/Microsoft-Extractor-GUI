@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','New-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -220,7 +220,7 @@ Describe 'Generated collection lifecycle' {
     It 'does not collect after a simulated authentication failure' {
         $script:megTestCollected = $false
         $body = "Write-Error 'synthetic authentication failure'" + [Environment]::NewLine + '$script:megTestCollected = $true' + [Environment]::NewLine
-        $generated = New-StagedCommand -Body $body -Phase Graph -RunStamp $stamp
+        $generated = Format-StagedCommand -Body $body -Phase Graph -RunStamp $stamp
         { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
         $script:megTestCollected | Should -BeFalse
         $script:m365Failures | Should -Contain 'Phase initialization or cleanup'
@@ -231,7 +231,7 @@ Describe 'Generated collection lifecycle' {
         New-Item -ItemType Directory -Path $final -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $final 'evidence.txt') -Value 'original'
         $body = "Set-Content -LiteralPath 'evidence.txt' -Value 'new evidence'" + [Environment]::NewLine
-        $generated = New-StagedCommand -Body $body -Phase Graph -RunStamp $stamp
+        $generated = Format-StagedCommand -Body $body -Phase Graph -RunStamp $stamp
         { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
         (Get-Content -LiteralPath (Join-Path $final 'evidence.txt')) | Should -BeExactly 'original'
         (Get-Content -LiteralPath (Join-Path $tenant "_staging\${stamp}_Graph\evidence.txt")) | Should -BeExactly 'new evidence'
@@ -242,7 +242,7 @@ Describe 'Generated collection lifecycle' {
         $sb = New-Object System.Text.StringBuilder
         Add-WrappedCmdlet -Sb $sb -Label 'failed command' -Line 'Write-Error "synthetic failure"'
         Add-WrappedCmdlet -Sb $sb -Label 'successful command' -Line 'Set-Content -LiteralPath "evidence.txt" -Value "collected"'
-        $generated = New-StagedCommand -Body $sb.ToString() -Phase Exo -RunStamp $stamp
+        $generated = Format-StagedCommand -Body $sb.ToString() -Phase Exo -RunStamp $stamp
         { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
         $script:m365Failures | Should -Contain 'failed command'
         (Get-Content -LiteralPath (Join-Path $output "$stamp\Exo\evidence.txt")) | Should -BeExactly 'collected'
@@ -590,5 +590,51 @@ Describe 'Module cleanup safeguards' {
     It 'does not uninstall all versions when WhatIf is requested' {
         Invoke-ModuleUninstall -Name 'Synthetic.Module' -Log $log -WhatIf
         Should -Invoke Uninstall-Module -Times 0 -Exactly
+    }
+}
+
+Describe 'Output directory initialization' {
+    BeforeAll {
+        $literal = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        $tokens = $null
+        $errors = $null
+        $parsed = [System.Management.Automation.Language.Parser]::ParseInput($literal.Value, [ref]$tokens, [ref]$errors)
+        if ($errors.Count) { throw 'Installer parse failure' }
+        $node = $parsed.Find({
+            param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Initialize-OutputDirectory'
+        }, $false)
+        if (-not $node) { throw 'Missing directory initializer' }
+        . ([scriptblock]::Create($node.Extent.Text))
+    }
+    It 'does not create a missing directory under WhatIf' {
+        $path = Join-Path $TestDrive 'preview-only'
+        Initialize-OutputDirectory -Path $path -WhatIf
+        Test-Path -LiteralPath $path | Should -BeFalse
+    }
+    It 'creates a missing directory and preserves existing contents' {
+        $path = Join-Path $TestDrive 'existing-output'
+        Initialize-OutputDirectory -Path $path -Confirm:$false
+        Test-Path -LiteralPath $path -PathType Container | Should -BeTrue
+        $file = Join-Path $path 'evidence.txt'
+        Set-Content -LiteralPath $file -Value 'preserve'
+        Initialize-OutputDirectory -Path $path -Confirm:$false
+        Get-Content -LiteralPath $file | Should -BeExactly 'preserve'
+    }
+}
+
+Describe 'Module cleanup return contract' {
+    It 'declares and returns a hashtable' {
+        $command = Get-Command Remove-OldModuleVersion -CommandType Function
+        @($command.OutputType | ForEach-Object { $_.Name }) | Should -Contain 'System.Collections.Hashtable'
+        Mock Get-InstalledModule { @() }
+        Mock Uninstall-Module {}
+        $result = Remove-OldModuleVersion -Name 'Synthetic.Module' -KeepVersion '2.0.0' -Log (New-Object System.Text.StringBuilder) -Confirm:$false
+        $result | Should -BeOfType 'System.Collections.Hashtable'
+        $result.Removed | Should -Be 0
+        $result.Warned | Should -Be 0
     }
 }
