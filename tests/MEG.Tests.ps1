@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs','Add-WrappedCmdlet','Wrap-WithStaging','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlags'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -123,7 +123,7 @@ Describe 'Collection input formatting' {
 
 Describe 'Offline tenant discovery' {
     It 'returns no tenants when the root does not exist' {
-        @(Get-TenantConfigs (Join-Path $TestDrive 'missing')).Count | Should -Be 0
+        @(Get-TenantConfig (Join-Path $TestDrive 'missing')).Count | Should -Be 0
     }
 
     It 'reads a complete config and identifies missing fields' {
@@ -132,7 +132,7 @@ Describe 'Offline tenant discovery' {
             Set-Content (Join-Path $dir.FullName 'm365Config.json')
         $partial = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'partial/Config') -Force
         '{"AppId":"fake-app"}' | Set-Content (Join-Path $partial.FullName 'm365Config.json')
-        $result = @(Get-TenantConfigs $TestDrive)
+        $result = @(Get-TenantConfig $TestDrive)
         ($result | Where-Object FolderName -eq 'complete').MissingFields.Count | Should -Be 0
         ($result | Where-Object FolderName -eq 'partial').MissingFields | Should -Contain 'TenantId'
     }
@@ -140,7 +140,7 @@ Describe 'Offline tenant discovery' {
     It 'reports malformed JSON rather than silently ignoring it' {
         $dir = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'broken/Config') -Force
         '{not-json' | Set-Content (Join-Path $dir.FullName 'm365Config.json')
-        $result = Get-TenantConfigs $TestDrive | Where-Object FolderName -eq 'broken'
+        $result = Get-TenantConfig $TestDrive | Where-Object FolderName -eq 'broken'
         $result.ParseError | Should -Not -BeNullOrEmpty
         $result.MissingFields | Should -Contain '*** PARSE ERROR ***'
     }
@@ -220,7 +220,7 @@ Describe 'Generated collection lifecycle' {
     It 'does not collect after a simulated authentication failure' {
         $script:megTestCollected = $false
         $body = "Write-Error 'synthetic authentication failure'" + [Environment]::NewLine + '$script:megTestCollected = $true' + [Environment]::NewLine
-        $generated = Wrap-WithStaging -Body $body -Phase Graph -RunStamp $stamp
+        $generated = Format-StagedCommand -Body $body -Phase Graph -RunStamp $stamp
         { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
         $script:megTestCollected | Should -BeFalse
         $script:m365Failures | Should -Contain 'Phase initialization or cleanup'
@@ -231,7 +231,7 @@ Describe 'Generated collection lifecycle' {
         New-Item -ItemType Directory -Path $final -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $final 'evidence.txt') -Value 'original'
         $body = "Set-Content -LiteralPath 'evidence.txt' -Value 'new evidence'" + [Environment]::NewLine
-        $generated = Wrap-WithStaging -Body $body -Phase Graph -RunStamp $stamp
+        $generated = Format-StagedCommand -Body $body -Phase Graph -RunStamp $stamp
         { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
         (Get-Content -LiteralPath (Join-Path $final 'evidence.txt')) | Should -BeExactly 'original'
         (Get-Content -LiteralPath (Join-Path $tenant "_staging\${stamp}_Graph\evidence.txt")) | Should -BeExactly 'new evidence'
@@ -242,7 +242,7 @@ Describe 'Generated collection lifecycle' {
         $sb = New-Object System.Text.StringBuilder
         Add-WrappedCmdlet -Sb $sb -Label 'failed command' -Line 'Write-Error "synthetic failure"'
         Add-WrappedCmdlet -Sb $sb -Label 'successful command' -Line 'Set-Content -LiteralPath "evidence.txt" -Value "collected"'
-        $generated = Wrap-WithStaging -Body $sb.ToString() -Phase Exo -RunStamp $stamp
+        $generated = Format-StagedCommand -Body $sb.ToString() -Phase Exo -RunStamp $stamp
         { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
         $script:m365Failures | Should -Contain 'failed command'
         (Get-Content -LiteralPath (Join-Path $output "$stamp\Exo\evidence.txt")) | Should -BeExactly 'collected'
@@ -470,7 +470,7 @@ Describe 'Generated command safety' {
         $controls = @{ txtSecAlertId = @{ Text = '' }; txtSecAlertDaysBack = @{ Text = '7' }; txtSecAlertFilter = @{ Text = $value } }
         $script:megCanary = 0
         function Read-SyntheticAlert { param([int]$DaysBack, [string]$Filter) "$DaysBack|$Filter" }
-        $actual = & ([scriptblock]::Create('Read-SyntheticAlert' + (Get-CmdletOwnFlags -Cmdlet 'Get-SecurityAlerts')))
+        $actual = & ([scriptblock]::Create('Read-SyntheticAlert' + (Get-CmdletOwnFlag -Cmdlet 'Get-SecurityAlerts')))
         $actual | Should -BeExactly "7|$value"
         $script:megCanary | Should -Be 0
     }
@@ -564,5 +564,77 @@ Describe 'Installer diagnostic and certificate safeguards' {
         $script:megInstallerText.IndexOf('if (-not (Test-MegCertificateReadback -ApplicationObjectId') | Should -BeGreaterThan 0
         $script:megInstallerText.IndexOf('if (-not (Test-MegCertificateReadback -ApplicationObjectId') | Should -BeLessThan $script:megInstallerText.IndexOf('Set-Content -LiteralPath $configFilePath')
         $script:megInstallerText | Should -Match 'Type REPLACE to confirm'
+    }
+}
+
+Describe 'Module cleanup safeguards' {
+    BeforeEach {
+        $log = New-Object System.Text.StringBuilder
+        Mock Get-InstalledModule { @([pscustomobject]@{ Version = '1.0.0' }, [pscustomobject]@{ Version = '2.0.0' }) }
+        Mock Uninstall-Module {}
+    }
+
+    It 'does not uninstall anything in WhatIf mode' {
+        $result = Remove-OldModuleVersion -Name 'Synthetic.Module' -KeepVersion '2.0.0' -Log $log -WhatIf
+        $result.Removed | Should -Be 0
+        Should -Invoke Uninstall-Module -Times 0 -Exactly
+    }
+
+    It 'retains the selected version and removes only the superseded version' {
+        $result = Remove-OldModuleVersion -Name 'Synthetic.Module' -KeepVersion '2.0.0' -Log $log -Confirm:$false
+        $result.Removed | Should -Be 1
+        Should -Invoke Uninstall-Module -Times 1 -Exactly -ParameterFilter { $RequiredVersion -eq '1.0.0' }
+        Should -Invoke Uninstall-Module -Times 0 -Exactly -ParameterFilter { $RequiredVersion -eq '2.0.0' }
+    }
+
+    It 'does not uninstall all versions when WhatIf is requested' {
+        Invoke-ModuleUninstall -Name 'Synthetic.Module' -Log $log -WhatIf
+        Should -Invoke Uninstall-Module -Times 0 -Exactly
+    }
+}
+
+Describe 'Output directory initialization' {
+    BeforeAll {
+        $literal = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        $tokens = $null
+        $errors = $null
+        $parsed = [System.Management.Automation.Language.Parser]::ParseInput($literal.Value, [ref]$tokens, [ref]$errors)
+        if ($errors.Count) { throw 'Installer parse failure' }
+        $node = $parsed.Find({
+            param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Initialize-OutputDirectory'
+        }, $false)
+        if (-not $node) { throw 'Missing directory initializer' }
+        . ([scriptblock]::Create($node.Extent.Text))
+    }
+    It 'does not create a missing directory under WhatIf' {
+        $path = Join-Path $TestDrive 'preview-only'
+        Initialize-OutputDirectory -Path $path -WhatIf
+        Test-Path -LiteralPath $path | Should -BeFalse
+    }
+    It 'creates a missing directory and preserves existing contents' {
+        $path = Join-Path $TestDrive 'existing-output'
+        Initialize-OutputDirectory -Path $path -Confirm:$false
+        Test-Path -LiteralPath $path -PathType Container | Should -BeTrue
+        $file = Join-Path $path 'evidence.txt'
+        Set-Content -LiteralPath $file -Value 'preserve'
+        Initialize-OutputDirectory -Path $path -Confirm:$false
+        Get-Content -LiteralPath $file | Should -BeExactly 'preserve'
+    }
+}
+
+Describe 'Module cleanup return contract' {
+    It 'declares and returns a hashtable' {
+        $command = Get-Command Remove-OldModuleVersion -CommandType Function
+        @($command.OutputType | ForEach-Object { $_.Name }) | Should -Contain 'System.Collections.Hashtable'
+        Mock Get-InstalledModule { @() }
+        Mock Uninstall-Module {}
+        $result = Remove-OldModuleVersion -Name 'Synthetic.Module' -KeepVersion '2.0.0' -Log (New-Object System.Text.StringBuilder) -Confirm:$false
+        $result | Should -BeOfType 'System.Collections.Hashtable'
+        $result.Removed | Should -Be 0
+        $result.Warned | Should -Be 0
     }
 }

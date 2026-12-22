@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.1.3'
+$script:MegVersion = '0.1.4'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.1.3"
+$ScriptVersion = "0.1.4"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -117,7 +117,6 @@ Write-Host -ForegroundColor DarkMagenta "Script Version: $ScriptVersion"
 $GraphEndpoint = "https://graph.microsoft.com"
 $LoginEndpoint = "https://login.microsoftonline.com"
 $ExchangeEnvironment = "O365Default"
-$GraphEnvironment = "Global"
 
 Write-Host "Graph Endpoint: $GraphEndpoint"
 Write-Host "Login Endpoint: $LoginEndpoint"
@@ -231,10 +230,13 @@ Function Write-Log {
     }
 }
 
-Function Test-PathExists {
+Function Initialize-OutputDirectory {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact='Low')]
     param ([string]$Path)
-    if (-not (Test-Path -Path $Path)) {
-        New-Item -ItemType Directory -Path $Path -Force | Out-Null
+    if (-not (Test-Path -LiteralPath $Path)) {
+        if ($PSCmdlet.ShouldProcess($Path, 'Create output directory')) {
+            New-Item -ItemType Directory -Path $Path -Force | Out-Null
+        }
     }
 }
 
@@ -385,7 +387,7 @@ $outputDir = Join-Path -Path $baseOutputDir -ChildPath $orgFolderName
 $configDir = Join-Path -Path $outputDir -ChildPath "Config"
 
 @($outputDir, $configDir) | ForEach-Object {
-    Test-PathExists -Path $_
+    Initialize-OutputDirectory -Path $_
 }
 
 $logFilePath = Join-Path -Path $outputDir -ChildPath "log.txt"
@@ -1341,7 +1343,6 @@ if (-not $configContent.PSObject.Properties['AppId'] -or
 
 $ApplicationId = $configContent.AppId
 $TenantId = $configContent.TenantId
-$Thumbprint = $configContent.CertificateThumbprint
 $PrimaryDomain = $configContent.PrimaryDomain
 
 # ----------------------------------------
@@ -1354,7 +1355,6 @@ if (-not (Test-Path -Path $commandLogFile)) {
 }
 
 $commandOutputFilePath = Join-Path -Path $outputDir -ChildPath "command_output.txt"
-$logOutputFilePath = Join-Path -Path $outputDir -ChildPath "log_output.txt"
 
 Function Write-CommandOutput {
     param (
@@ -2115,7 +2115,7 @@ $setupItems = [ordered]@{
 # ----------------------------------------
 # Tenant discovery
 # ----------------------------------------
-function Get-TenantConfigs {
+function Get-TenantConfig {
     param([string]$Root)
 
     $result = @()
@@ -2156,7 +2156,7 @@ function Set-Status {
     $controls.txtStatus.Text = if ([string]::IsNullOrEmpty($Text)) { 'Ready' } else { $Text }
 }
 
-function Update-TenantButtonStates {
+function Update-TenantButtonState {
     if ($script:AsyncJob) { return }   # async completion re-calls this once the job finishes
     $hasTenant = ($controls.cmbTenant.SelectedIndex -ge 0)
     foreach ($name in @('btnTestUal', 'btnUninstall', 'btnBuild', 'btnExecute')) {
@@ -2174,7 +2174,7 @@ $script:expanderDeps = @{
     gridSecurityOpts   = @('cbSecureScore', 'cbSecurityAlerts')
 }
 
-function Update-ExpanderStates {
+function Update-ExpanderState {
     foreach ($gridName in $script:expanderDeps.Keys) {
         $enabled = $false
         foreach ($cbName in $script:expanderDeps[$gridName]) {
@@ -2186,7 +2186,7 @@ function Update-ExpanderStates {
 
 # "Pull all UAL" overrides Last N days and Start/End dates - grey them out so the
 # precedence is visible instead of surprising
-function Update-UalRangeFieldStates {
+function Update-UalRangeFieldState {
     $pullAll = [bool]$controls.cbUalAll.IsChecked
     foreach ($name in @('txtUalDaysBack', 'dpUalStart', 'dpUalEnd')) {
         if ($controls[$name]) { $controls[$name].IsEnabled = -not $pullAll }
@@ -2195,7 +2195,7 @@ function Update-UalRangeFieldStates {
 
 function Update-TenantList {
     $controls.cmbTenant.Items.Clear()
-    $script:tenantConfigs = @(Get-TenantConfigs -Root $ConfigRoot)
+    $script:tenantConfigs = @(Get-TenantConfig -Root $ConfigRoot)
 
     if ($script:tenantConfigs.Count -eq 0) {
         $controls.txtErrors.Text = 'No existing tenants found. Click Install / Setup Tenant to create a new tenant.'
@@ -2206,7 +2206,7 @@ function Update-TenantList {
         $controls.txtThumbprint.Text = ''
         $controls.txtOutputDir.Text = ''
         $controls.cmbTenant.SelectedIndex = -1
-        Update-TenantButtonStates
+        Update-TenantButtonState
         return
     }
 
@@ -2216,10 +2216,10 @@ function Update-TenantList {
     }
     $controls.cmbTenant.SelectedIndex = 0
     $controls.txtErrors.Text = ''
-    Update-TenantButtonStates
+    Update-TenantButtonState
 }
 
-function Set-TenantFields {
+function Set-TenantField {
     $idx = $controls.cmbTenant.SelectedIndex
     if ($idx -lt 0 -or $idx -ge $script:tenantConfigs.Count) {
         $controls.txtDomain.Text     = ''
@@ -2229,7 +2229,7 @@ function Set-TenantFields {
         $controls.txtOutputDir.Text  = ''
         $controls.txtErrors.Text     = ''
         $controls.txtWarnings.Text   = ''
-        Update-TenantButtonStates
+        Update-TenantButtonState
         return
     }
     $t = $script:tenantConfigs[$idx]
@@ -2248,13 +2248,13 @@ function Set-TenantFields {
 
     $controls.txtErrors.Text   = ($errs -join [Environment]::NewLine)
     $controls.txtWarnings.Text = ($warns -join [Environment]::NewLine)
-    Update-TenantButtonStates
+    Update-TenantButtonState
 }
 
 # ----------------------------------------
 # Command generation
 # ----------------------------------------
-function Get-SelectedCommands {
+function Get-SelectedCommand {
     param([System.Collections.Specialized.OrderedDictionary]$Map)
     $out = @()
     foreach ($key in $Map.Keys) {
@@ -2330,7 +2330,7 @@ function Format-PsArray {
 #   CommaString - [string] param; the module or EXO splits commas internally
 #   Array       - [string[]] param with no internal split; each element lands in a
 #                 Graph 'eq' filter, so a comma-joined string silently matches nothing
-#   Single      - one value only; Build-CommandText fans out one command per user
+#   Single      - one value only; Get-CommandText fans out one command per user
 $script:cmdletUserIdsFormat = @{
     'Get-UAL'                  = 'CommaString'
     'Get-AdminAuditLog'        = 'CommaString'
@@ -2399,7 +2399,7 @@ $script:cmdletUnsupportedOutputs = @{
     'Get-GraphEntraSignInLogs' = @('CSV')
 }
 
-function Get-GlobalFlags {
+function Get-GlobalFlag {
     param(
         [string]$Cmdlet,
         [string[]]$SkipCaps = @()
@@ -2416,7 +2416,7 @@ function Get-GlobalFlags {
             switch ($script:cmdletUserIdsFormat[$Cmdlet]) {
                 'Array'       { [void]$sb.Append(" -UserIds $(Format-PsArray $users)") }
                 'Single'      {
-                    # Multiple users are fanned out per-command by Build-CommandText
+                    # Multiple users are fanned out per-command by Get-CommandText
                     if ($users.Count -eq 1) { [void]$sb.Append(" -UserIds $(Format-MegLiteral ($users[0]))") }
                 }
                 default       { [void]$sb.Append(" -UserIds $(Format-CommaString $users)") }
@@ -2446,7 +2446,7 @@ function Get-GlobalFlags {
     $sb.ToString()
 }
 
-function Get-CmdletOwnFlags {
+function Get-CmdletOwnFlag {
     param([string]$Cmdlet)
 
     $sb = New-Object System.Text.StringBuilder
@@ -2520,12 +2520,12 @@ function Get-CmdletOwnFlags {
     $sb.ToString()
 }
 
-function Test-CmdletPrerequisites {
+function Test-CmdletPrerequisite {
     param([string]$Cmdlet)
 
     switch ($Cmdlet) {
         { $_ -in 'Get-Email', 'Get-Attachment', 'Show-Email' } {
-            # Match what Get-CmdletOwnFlags will actually emit, not the raw textbox
+            # Match what Get-CmdletOwnFlag will actually emit, not the raw textbox
             $imidSet = [bool](Format-InternetMessageId $controls.txtEmailInternetMessageId.Text)
             if ($Cmdlet -eq 'Get-Email') {
                 # -inputFile is a Get-Email-only alternative to -InternetMessageId
@@ -2538,7 +2538,7 @@ function Test-CmdletPrerequisites {
     return $null
 }
 
-function Get-UalOptionFlags {
+function Get-UalOptionFlag {
     $sb = New-Object System.Text.StringBuilder
 
     # [string[]] parameters on Get-UALGraph - must be PS arrays, not comma-joined strings
@@ -2594,7 +2594,7 @@ function Add-WrappedCmdlet {
     }
 }
 
-function Build-CommandText {
+function Get-CommandText {
     $appId      = $controls.txtAppId.Text
     $tenantId   = $controls.txtTenantId.Text
     $thumbprint = $controls.txtThumbprint.Text
@@ -2611,8 +2611,8 @@ function Build-CommandText {
     if (-not $domain)     { $errs += 'No primary domain - pick a tenant first.' }
     if (-not $outputRoot) { $errs += 'Output directory is required.' }
 
-    $exoSelected   = Get-SelectedCommands -Map $exoCommands
-    $graphSelected = Get-SelectedCommands -Map $graphCommands
+    $exoSelected   = Get-SelectedCommand -Map $exoCommands
+    $graphSelected = Get-SelectedCommand -Map $graphCommands
 
     $ualRange = $null
     $startDt  = $controls.dpUalStart.SelectedDate
@@ -2712,27 +2712,27 @@ function Build-CommandText {
         [void]$graphPreviewSb.AppendLine($connectLine)
         [void]$graphPreviewSb.AppendLine('')
         foreach ($cmd in $graphSelected) {
-            $skip = Test-CmdletPrerequisites -Cmdlet $cmd
+            $skip = Test-CmdletPrerequisite -Cmdlet $cmd
             if ($skip) { $warns += $skip; continue }
-            $own = Get-CmdletOwnFlags -Cmdlet $cmd
+            $own = Get-CmdletOwnFlag -Cmdlet $cmd
             $caps = $script:cmdletCapabilities[$cmd]
             if ($script:cmdletUserIdsFormat[$cmd] -eq 'Single' -and $caps -contains 'UserIds' -and $userList.Count -gt 1) {
                 # Module only accepts one user for this cmdlet - emit one command per user
-                $gNoUser = Get-GlobalFlags -Cmdlet $cmd -SkipCaps 'UserIds'
+                $gNoUser = Get-GlobalFlag -Cmdlet $cmd -SkipCaps 'UserIds'
                 foreach ($u in $userList) {
                     Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds $(Format-MegLiteral $u)$gNoUser$own"
                 }
             }
             else {
-                $g = Get-GlobalFlags -Cmdlet $cmd
+                $g = Get-GlobalFlag -Cmdlet $cmd
                 Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label $cmd -Line "$cmd$g$own"
             }
         }
         if ($ualRange) {
             $triage      = [bool]$controls.cbUALTriage.IsChecked
             $customOps   = $controls.txtUalOperations.Text
-            $globalFlag  = Get-GlobalFlags -Cmdlet 'Get-UALGraph'
-            $ualFlags    = Get-UalOptionFlags
+            $globalFlag  = Get-GlobalFlag -Cmdlet 'Get-UALGraph'
+            $ualFlags    = Get-UalOptionFlag
             $customOpsList = Split-MultiValue $customOps -CommaOnly
             $opsTail     =
                 if     ($customOpsList.Count -gt 0) { " -Operations $(Format-PsArray $customOpsList)" }
@@ -2767,22 +2767,22 @@ function Build-CommandText {
         [void]$exoPreviewSb.AppendLine($exoConnect)
         [void]$exoPreviewSb.AppendLine('')
         foreach ($cmd in $exoSelected) {
-            $skip = Test-CmdletPrerequisites -Cmdlet $cmd
+            $skip = Test-CmdletPrerequisite -Cmdlet $cmd
             if ($skip) { $warns += $skip; continue }
-            $own = Get-CmdletOwnFlags -Cmdlet $cmd
+            $own = Get-CmdletOwnFlag -Cmdlet $cmd
             $caps = $script:cmdletCapabilities[$cmd]
             $dateTail = if ($cmd -eq 'Get-MessageTraceLog' -and $userList.Count -gt 0) {
                 ' -StartDate (Get-Date).AddDays(-90) -EndDate (Get-Date)'
             } else { '' }
             if ($script:cmdletUserIdsFormat[$cmd] -eq 'Single' -and $caps -contains 'UserIds' -and $userList.Count -gt 1) {
                 # Module only accepts one user for this cmdlet - emit one command per user
-                $gNoUser = Get-GlobalFlags -Cmdlet $cmd -SkipCaps 'UserIds'
+                $gNoUser = Get-GlobalFlag -Cmdlet $cmd -SkipCaps 'UserIds'
                 foreach ($u in $userList) {
                     Add-WrappedCmdlet -Sb $exoSb -PreviewSb $exoPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds $(Format-MegLiteral $u)$gNoUser$own$dateTail"
                 }
             }
             else {
-                $g = Get-GlobalFlags -Cmdlet $cmd
+                $g = Get-GlobalFlag -Cmdlet $cmd
                 Add-WrappedCmdlet -Sb $exoSb -PreviewSb $exoPreviewSb -Label $cmd -Line "$cmd$g$own$dateTail"
             }
         }
@@ -2813,7 +2813,7 @@ function Build-CommandText {
     }
 }
 
-function Wrap-WithStaging {
+function Format-StagedCommand {
     param(
         [string]$Body,
         [ValidateSet('Graph','Exo')][string]$Phase = 'Graph',
@@ -2897,7 +2897,7 @@ function Wrap-WithStaging {
 # Pure PowerShellGet logic - no $controls/WPF. Injected into the setup worker
 # runspace by name; keep param() inside the body (rehydration/tests rely on it).
 # ----------------------------------------
-function Get-GraphSubmoduleNames {
+function Get-GraphSubmoduleName {
     param([Parameter(Mandatory)][ValidateSet('Graph','Beta')][string]$Family)
 
     $all = @(Get-InstalledModule -Name 'Microsoft.Graph.*' -ErrorAction SilentlyContinue)
@@ -2964,7 +2964,9 @@ function Get-ModuleUpdateStatus {
     }
 }
 
-function Remove-OldModuleVersions {
+function Remove-OldModuleVersion {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact='Medium')]
+    [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string]$KeepVersion,
@@ -2981,6 +2983,7 @@ function Remove-OldModuleVersions {
     }
     foreach ($m in $all) {
         if ("$($m.Version)" -eq $KeepVersion) { continue }
+        if (-not $PSCmdlet.ShouldProcess("$Name $($m.Version)", "Remove superseded module version")) { continue }
         try {
             Uninstall-Module -Name $Name -RequiredVersion "$($m.Version)" -Force -ErrorAction Stop
             [void]$Log.AppendLine("[OK]   $Name $($m.Version) removed (superseded by $KeepVersion).")
@@ -3018,13 +3021,13 @@ function Invoke-ModuleUpdate {
             if ($status.Scope -in @('AllUsers','Mixed')) {
                 [void]$Log.AppendLine("[WARN] $Name $($status.HighestInstalled) also exists in Program Files (AllUsers); the new CurrentUser $($status.Latest) takes precedence. Remove the old copy from an elevated session.")
             }
-            [void](Remove-OldModuleVersions -Name $Name -KeepVersion $status.Latest -Log $Log)
+            [void](Remove-OldModuleVersion -Name $Name -KeepVersion $status.Latest -Log $Log)
         }
         'Current' {
             [void]$Log.AppendLine("[SKIP] $Name already current at $($status.HighestInstalled).")
             if ($status.StaleCount -gt 0) {
                 [void]$Log.AppendLine("[RUN]  Removing $($status.StaleCount) stale version(s) of $Name.")
-                [void](Remove-OldModuleVersions -Name $Name -KeepVersion $status.HighestInstalled -Log $Log)
+                [void](Remove-OldModuleVersion -Name $Name -KeepVersion $status.HighestInstalled -Log $Log)
             }
         }
     }
@@ -3034,17 +3037,18 @@ function Invoke-ModuleUpdate {
     if ($Name -eq 'Microsoft.Graph') { $family = 'Graph' }
     elseif ($Name -eq 'Microsoft.Graph.Beta') { $family = 'Beta' }
     if ($family) {
-        foreach ($sub in (Get-GraphSubmoduleNames -Family $family)) {
+        foreach ($sub in (Get-GraphSubmoduleName -Family $family)) {
             $subAll = @(Get-InstalledModule -Name $sub -AllVersions -ErrorAction SilentlyContinue |
                 Sort-Object { [version](("$($_.Version)" -split '-')[0]) } -Descending)
             if ($subAll.Count -gt 1) {
-                [void](Remove-OldModuleVersions -Name $sub -KeepVersion "$($subAll[0].Version)" -Log $Log)
+                [void](Remove-OldModuleVersion -Name $sub -KeepVersion "$($subAll[0].Version)" -Log $Log)
             }
         }
     }
 }
 
 function Invoke-ModuleUninstall {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact='Medium')]
     param(
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][System.Text.StringBuilder]$Log
@@ -3055,10 +3059,10 @@ function Invoke-ModuleUninstall {
     elseif ($Name -eq 'Microsoft.Graph.Beta') { $family = 'Beta' }
 
     # Meta-modules first (submodules are their dependencies), Authentication
-    # last (everything depends on it) - Get-GraphSubmoduleNames orders it last
+    # last (everything depends on it) - Get-GraphSubmoduleName orders it last
     $targets = @($Name)
     if ($family) {
-        $subs = Get-GraphSubmoduleNames -Family $family
+        $subs = Get-GraphSubmoduleName -Family $family
         if ($family -eq 'Graph') {
             $betaRemains = @(Get-InstalledModule -Name 'Microsoft.Graph.Beta*' -ErrorAction SilentlyContinue).Count -gt 0
             if ($betaRemains -and ($subs -contains 'Microsoft.Graph.Authentication')) {
@@ -3069,7 +3073,7 @@ function Invoke-ModuleUninstall {
         elseif ($family -eq 'Beta') {
             # If no non-Beta Graph module remains, Authentication would be orphaned
             $graphRemains = @(Get-InstalledModule -Name 'Microsoft.Graph' -ErrorAction SilentlyContinue).Count -gt 0 -or
-                            @(Get-GraphSubmoduleNames -Family 'Graph' | Where-Object { $_ -ne 'Microsoft.Graph.Authentication' }).Count -gt 0
+                            @(Get-GraphSubmoduleName -Family 'Graph' | Where-Object { $_ -ne 'Microsoft.Graph.Authentication' }).Count -gt 0
             if (-not $graphRemains -and @(Get-InstalledModule -Name 'Microsoft.Graph.Authentication' -ErrorAction SilentlyContinue).Count -gt 0) {
                 $subs = @($subs) + @('Microsoft.Graph.Authentication')
             }
@@ -3083,6 +3087,7 @@ function Invoke-ModuleUninstall {
             [void]$Log.AppendLine("[SKIP] $t not installed.")
             continue
         }
+        if (-not $PSCmdlet.ShouldProcess($t, "Uninstall all module versions")) { continue }
         try {
             Uninstall-Module -Name $t -AllVersions -Force -ErrorAction Stop
             [void]$Log.AppendLine("[OK]   $t uninstalled.")
@@ -3144,7 +3149,7 @@ function Invoke-SetupAction {
 
     # The worker runspace does not inherit script functions - ship definitions
     $helpers = @{}
-    foreach ($h in @('Get-GraphSubmoduleNames','Get-ModuleUpdateStatus','Remove-OldModuleVersions','Invoke-ModuleUpdate','Invoke-ModuleUninstall')) {
+    foreach ($h in @('Get-GraphSubmoduleName','Get-ModuleUpdateStatus','Remove-OldModuleVersion','Invoke-ModuleUpdate','Invoke-ModuleUninstall')) {
         $helpers[$h] = (Get-Command $h -CommandType Function).Definition
     }
 
@@ -3224,7 +3229,7 @@ function Invoke-SetupAction {
                                     # Repeated installs must not accumulate versions
                                     $postStatus = Get-ModuleUpdateStatus -Name $name
                                     if ($postStatus.HighestInstalled) {
-                                        [void](Remove-OldModuleVersions -Name $name -KeepVersion $postStatus.HighestInstalled -Log $log)
+                                        [void](Remove-OldModuleVersion -Name $name -KeepVersion $postStatus.HighestInstalled -Log $log)
                                     }
                                 }
                                 'Update'    { Invoke-ModuleUpdate -Name $name -Log $log }
@@ -3248,7 +3253,7 @@ function Invoke-SetupAction {
                                     if ($name -in 'Microsoft.Graph','Microsoft.Graph.Beta') {
                                         $fam = 'Graph'
                                         if ($name -eq 'Microsoft.Graph.Beta') { $fam = 'Beta' }
-                                        $subs = Get-GraphSubmoduleNames -Family $fam
+                                        $subs = Get-GraphSubmoduleName -Family $fam
                                         if ($subs.Count -gt 0) {
                                             $staleSubs = 0
                                             foreach ($sub in $subs) {
@@ -3410,7 +3415,7 @@ $script:AsyncTimer.Add_Tick({
         foreach ($name in $job.Buttons) {
             if ($controls[$name]) { $controls[$name].IsEnabled = $true }
         }
-        Update-TenantButtonStates
+        Update-TenantButtonState
         if ($job.OnComplete) { & $job.OnComplete $sync }
     }
 })
@@ -3419,7 +3424,7 @@ $script:AsyncTimer.Add_Tick({
 # Event wiring
 # ----------------------------------------
 $controls.btnRefresh.Add_Click({ Update-TenantList })
-$controls.cmbTenant.Add_SelectionChanged({ Set-TenantFields })
+$controls.cmbTenant.Add_SelectionChanged({ Set-TenantField })
 
 $controls.btnSelectAll.Add_Click({
     $excludeFromSelectAll = @(
@@ -3444,7 +3449,7 @@ $controls.btnSelectNone.Add_Click({
 })
 
 $controls.btnBuild.Add_Click({
-    $built = Build-CommandText
+    $built = Get-CommandText
     if ($null -ne $built) {
         $script:lastBuildResult = $built
         $controls.txtCommands.Text = $built.Preview
@@ -3485,13 +3490,13 @@ $controls.btnExecute.Add_Click({
         }
         $tempGraph = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                      "M365_GUI_Graph_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -LiteralPath $tempGraph -Value (Wrap-WithStaging -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $tempGraph -Value (Format-StagedCommand -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
         Start-Process $graphPsExe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempGraph)) -ErrorAction Stop
     }
     if ($script:lastBuildResult.Exo) {
         $tempExo = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                    "M365_GUI_EXO_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -LiteralPath $tempExo -Value (Wrap-WithStaging -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $tempExo -Value (Format-StagedCommand -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
         Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempExo)) -ErrorAction Stop
     }
     } catch {
@@ -3787,14 +3792,14 @@ $controls.btnExit.Add_Click({ $window.Close() })
 foreach ($depList in $script:expanderDeps.Values) {
     foreach ($cbName in $depList) {
         if ($controls[$cbName]) {
-            $controls[$cbName].Add_Checked({ Update-ExpanderStates })
-            $controls[$cbName].Add_Unchecked({ Update-ExpanderStates })
+            $controls[$cbName].Add_Checked({ Update-ExpanderState })
+            $controls[$cbName].Add_Unchecked({ Update-ExpanderState })
         }
     }
 }
 
-$controls.cbUalAll.Add_Checked({ Update-UalRangeFieldStates })
-$controls.cbUalAll.Add_Unchecked({ Update-UalRangeFieldStates })
+$controls.cbUalAll.Add_Checked({ Update-UalRangeFieldState })
+$controls.cbUalAll.Add_Unchecked({ Update-UalRangeFieldState })
 
 $window.Add_Closing({
     if ($script:AsyncJob) {
@@ -3812,7 +3817,9 @@ $window.Add_Closing({
 # them in separate -NoExit windows, so they can't be deleted inline. Sweep
 # leftovers from previous runs at startup. The age guard avoids deleting a file
 # that a window just launched (or a concurrent GUI instance) may still be reading.
-function Clear-StaleTempScripts {
+function Remove-StaleTempScript {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact='Low')]
+    param()
     $patterns = @(
         'M365_GUI_Graph_*.ps1',
         'M365_GUI_EXO_*.ps1',
@@ -3823,17 +3830,17 @@ function Clear-StaleTempScripts {
     foreach ($pattern in $patterns) {
         Get-ChildItem -Path $env:TEMP -Filter $pattern -File -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -lt $cutoff } |
-            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+            ForEach-Object { if ($PSCmdlet.ShouldProcess($_.FullName, "Remove stale temporary script")) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue } }
     }
 }
 
 # ----------------------------------------
 # Initial state
 # ----------------------------------------
-Clear-StaleTempScripts
+Remove-StaleTempScript
 $script:tenantConfigs = @()
 Update-TenantList
-Update-ExpanderStates
-Update-UalRangeFieldStates
+Update-ExpanderState
+Update-UalRangeFieldState
 
 [void]$window.ShowDialog()
