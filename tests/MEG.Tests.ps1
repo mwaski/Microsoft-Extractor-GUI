@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs','Add-WrappedCmdlet','Wrap-WithStaging'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfigs','Add-WrappedCmdlet','Wrap-WithStaging','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlags'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -113,11 +113,11 @@ Describe 'Collection input formatting' {
     }
 
     It 'formats comma-string parameters' {
-        Format-CommaString @('alice','bob') | Should -Be '"alice,bob"'
+        Format-CommaString @('alice','bob') | Should -Be "'alice,bob'"
     }
 
     It 'formats array parameters' {
-        Format-PsArray @('alice','bob') | Should -Be '"alice","bob"'
+        Format-PsArray @('alice','bob') | Should -Be "'alice','bob'"
     }
 }
 
@@ -246,5 +246,323 @@ Describe 'Generated collection lifecycle' {
         { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
         $script:m365Failures | Should -Contain 'failed command'
         (Get-Content -LiteralPath (Join-Path $output "$stamp\Exo\evidence.txt")) | Should -BeExactly 'collected'
+    }
+}
+
+Describe 'Security safeguards' {
+    BeforeAll {
+        $script:securityInstaller = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false).Value
+    }
+
+    It 'requests a nonexportable certificate private key' {
+        $script:securityInstaller | Should -Match '-KeyExportPolicy NonExportable\b'
+        $script:securityInstaller | Should -Not -Match '-KeyExportPolicy Exportable\b'
+    }
+
+    It 'requires explicit tenant confirmation before provisioning' {
+        $script:securityInstaller | Should -Match 'if \(\$tenantId -ne \$context.TenantId\)'
+        $script:securityInstaller | Should -Match 'if \(\$confirmation -ne \$tenantId\)'
+        $script:securityInstaller.IndexOf('Type the tenant ID shown above') | Should -BeLessThan $script:securityInstaller.IndexOf('Function New-M365Application')
+    }
+
+    It 'does not overwrite configuration after a certificate upload exception' {
+        $script:securityInstaller | Should -Match 'Certificate upload failed; existing configuration will not be replaced\."\s+-Level "ERROR"\s+throw'
+    }
+
+    It 'preserves local tenant evidence on uninstall and checks authenticated identity' {
+        $uninstall = $script:ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left.Extent.Text -eq '$uninstallScript'
+        }, $true)
+        $uninstall | Should -Not -BeNullOrEmpty
+        $uninstall.Extent.Text | Should -Not -Match '(?im)^\s*Remove-Item\b'
+        $uninstall.Extent.Text | Should -Match 'Authenticated tenant or application mismatch'
+        $uninstall.Extent.Text | Should -Match 'Local configuration and evidence retained'
+    }
+}
+
+Describe 'Read-only permission verification' {
+    BeforeAll {
+        $literal = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        $tokens = $null
+        $errors = $null
+        $parsed = [System.Management.Automation.Language.Parser]::ParseInput($literal.Value, [ref]$tokens, [ref]$errors)
+        if ($errors.Count) { throw 'Installer parse failure' }
+        foreach ($name in 'Get-MegGraphPage','Test-MegPermissionReadback') {
+            $nodes = @($parsed.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+            }, $false))
+            if ($nodes.Count -ne 1) { throw "Expected one helper: $name" }
+            . ([scriptblock]::Create($nodes[0].Extent.Text))
+        }
+    }
+    BeforeEach {
+        $tenantId = '00000000-0000-0000-0000-000000000001'
+        $applicationId = '00000000-0000-0000-0000-000000000002'
+        $objectId = '00000000-0000-0000-0000-000000000003'
+        $principalId = '00000000-0000-0000-0000-000000000004'
+        $graphApp = '00000003-0000-0000-c000-000000000000'
+        $exoApp = '00000002-0000-0ff1-ce00-000000000000'
+        $graphSp = '00000000-0000-0000-0000-000000000005'
+        $exoSp = '00000000-0000-0000-0000-000000000006'
+        $permissionId = 'e2a3a72e-5f79-4c64-b1b1-878b674786c9'
+        $roleTemplate = '29232cdf-9323-42fd-ade2-1d097af3e4de'
+        $roleId = '00000000-0000-0000-0000-000000000007'
+        $endpoint = 'https://graph.microsoft.com'
+        $resources = @(
+            @{ Label = 'Graph'; AppId = $graphApp; Permissions = @(@{ id = $permissionId; type = 'Role' }) },
+            @{ Label = 'Exchange'; AppId = $exoApp; Permissions = @(@{ id = $permissionId; type = 'Role' }) }
+        )
+        $manifest = @(
+            @{ resourceAppId = $graphApp; resourceAccess = $resources[0].Permissions },
+            @{ resourceAppId = $exoApp; resourceAccess = $resources[1].Permissions }
+        )
+        $definition = @{ id = $permissionId; value = 'Synthetic.Read'; isEnabled = $true; allowedMemberTypes = @('Application') }
+        $graphGrant = @{ principalId = $principalId; resourceId = $graphSp; appRoleId = $permissionId }
+        $exoGrant = @{ principalId = $principalId; resourceId = $exoSp; appRoleId = $permissionId }
+        $graphUri = "$endpoint/v1.0/servicePrincipals?%24filter=appId%20eq%20%27$graphApp%27&%24select=id,appId,appRoles"
+        $exoUri = "$endpoint/v1.0/servicePrincipals?%24filter=appId%20eq%20%27$exoApp%27&%24select=id,appId,appRoles"
+        $assignUri = "$endpoint/v1.0/servicePrincipals/$principalId/appRoleAssignments"
+        $memberUri = "$endpoint/v1.0/directoryRoles/$roleId/members"
+        $script:megResponses = @{
+            "$endpoint/v1.0/applications/$objectId" = @{ id = $objectId; appId = $applicationId; requiredResourceAccess = $manifest }
+            "$endpoint/v1.0/servicePrincipals/$principalId" = @{ id = $principalId; appId = $applicationId }
+            $graphUri = @{ value = @(@{ id = $graphSp; appId = $graphApp; appRoles = @($definition) }) }
+            $exoUri = @{ value = @(@{ id = $exoSp; appId = $exoApp; appRoles = @($definition) }) }
+            $assignUri = @{ value = @($graphGrant); '@odata.nextLink' = "$endpoint/v1.0/assignment-page2" }
+            "$endpoint/v1.0/assignment-page2" = @{ value = @($exoGrant) }
+            "$endpoint/v1.0/directoryRoles?%24filter=roleTemplateId%20eq%20%27$roleTemplate%27" = @{ value = @(@{ id = $roleId; roleTemplateId = $roleTemplate }) }
+            $memberUri = @{ value = @(); '@odata.nextLink' = "$endpoint/v1.0/member-page2" }
+            "$endpoint/v1.0/member-page2" = @{ value = @(@{ id = $principalId }) }
+        }
+        $script:megCalls = New-Object 'System.Collections.Generic.List[string]'
+        $reader = {
+            param($Uri)
+            $script:megCalls.Add($Uri)
+            if (-not $script:megResponses.ContainsKey($Uri)) { throw 'Synthetic read failure' }
+            $script:megResponses[$Uri]
+        }
+        $ctx = { @{ TenantId = '00000000-0000-0000-0000-000000000001' } }
+        $arguments = @{
+            TenantId = $tenantId; ApplicationId = $applicationId; ApplicationObjectId = $objectId
+            ServicePrincipalId = $principalId; Endpoint = $endpoint; Resources = $resources
+            ReadRequest = $reader; ReadContext = $ctx
+        }
+    }
+
+    It 'verifies both resources and follows assignment and membership pagination' {
+        $report = Test-MegPermissionReadback @arguments
+        $report.Status | Should -Be 'Verified'
+        $report.Verified | Should -Be 2
+        $report.ExchangeAdministrator | Should -Be 'Assigned'
+        $script:megCalls | Should -Contain "$endpoint/v1.0/assignment-page2"
+        $script:megCalls | Should -Contain "$endpoint/v1.0/member-page2"
+    }
+
+    It 'does not count a Graph role grant as consent on Exchange' {
+        $script:megResponses["$endpoint/v1.0/assignment-page2"] = @{ value = @() }
+        $report = Test-MegPermissionReadback @arguments
+        ($report.Permissions | Where-Object Resource -eq 'Exchange').Consent | Should -Be 'Missing'
+        $report.Verified | Should -Be 1
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'distinguishes an unavailable resource from a missing grant' {
+        $script:megResponses[$exoUri] = @{ value = @() }
+        $report = Test-MegPermissionReadback @arguments
+        ($report.Permissions | Where-Object Resource -eq 'Exchange').Consent | Should -Be 'Unverified'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'rejects disabled or wrong-type resource role definitions' {
+        $script:megResponses[$exoUri].value[0].appRoles = @(@{ id = $permissionId; isEnabled = $false; allowedMemberTypes = @('User') })
+        $report = Test-MegPermissionReadback @arguments
+        ($report.Permissions | Where-Object Resource -eq 'Exchange').Definition | Should -Be 'DisabledOrWrongType'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'distinguishes missing manifest declarations from actual consent' {
+        $script:megResponses["$endpoint/v1.0/applications/$objectId"].requiredResourceAccess = @($manifest[0])
+        $report = Test-MegPermissionReadback @arguments
+        $row = $report.Permissions | Where-Object Resource -eq 'Exchange'
+        $row.Manifest | Should -Be 'Missing'
+        $row.Consent | Should -Be 'Granted'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'does not report partial assignment reads as verified' {
+        $script:megResponses.Remove("$endpoint/v1.0/assignment-page2")
+        $report = Test-MegPermissionReadback @arguments
+        $report.AssignmentReadComplete | Should -BeFalse
+        $report.Verified | Should -Be 0
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'reports missing Exchange Administrator membership' {
+        $script:megResponses["$endpoint/v1.0/member-page2"] = @{ value = @() }
+        $report = Test-MegPermissionReadback @arguments
+        $report.ExchangeAdministrator | Should -Be 'Missing'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'distinguishes role lookup failure from absent membership' {
+        $script:megResponses.Remove("$endpoint/v1.0/member-page2")
+        $report = Test-MegPermissionReadback @arguments
+        $report.ExchangeAdministrator | Should -Be 'Unverified'
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'does not query any application data when tenant identity differs' {
+        $arguments.ReadContext = { @{ TenantId = '00000000-0000-0000-0000-000000000099' } }
+        $report = Test-MegPermissionReadback @arguments
+        $report.IdentityVerified | Should -BeFalse
+        $script:megCalls.Count | Should -Be 0
+        $report.Status | Should -Be 'NotVerified'
+    }
+
+    It 'rejects pagination to a different host' {
+        $script:megResponses[$assignUri]['@odata.nextLink'] = 'https://example.invalid/page'
+        $report = Test-MegPermissionReadback @arguments
+        $report.AssignmentReadComplete | Should -BeFalse
+        $script:megCalls | Should -Not -Contain 'https://example.invalid/page'
+    }
+
+    It 'reports unexpected assignments on a reviewed resource without modifying them' {
+        $unexpected = @{ principalId = $principalId; resourceId = $graphSp; appRoleId = '00000000-0000-0000-0000-000000000099' }
+        $script:megResponses["$endpoint/v1.0/assignment-page2"].value += $unexpected
+        $report = Test-MegPermissionReadback @arguments
+        @($report.ExtraAssignments).Count | Should -Be 1
+        $report.ExtraAssignments[0].appRoleId | Should -Be $unexpected.appRoleId
+    }
+}
+
+Describe 'Generated command safety' {
+    It 'round trips literal text without evaluating expressions' {
+        $value = 'a"; $($script:megCanary = 1); ''b' + [char]0x2019 + 'c'
+        $script:megCanary = 0
+        $actual = & ([scriptblock]::Create('Write-Output ' + (Format-MegLiteral $value)))
+        $actual | Should -BeExactly $value
+        $script:megCanary | Should -Be 0
+    }
+
+    It 'round trips array and comma-string values with special characters' {
+        $values = @('a$($script:megCanary = 1)', "O'Brien")
+        $script:megCanary = 0
+        $actual = & ([scriptblock]::Create('Write-Output (' + (Format-PsArray $values) + ')'))
+        $actual.Count | Should -Be 2
+        $actual[0] | Should -BeExactly $values[0]
+        $actual[1] | Should -BeExactly $values[1]
+        $joined = & ([scriptblock]::Create('Write-Output ' + (Format-CommaString $values)))
+        $joined | Should -BeExactly ($values -join ',')
+        $script:megCanary | Should -Be 0
+    }
+
+    It 'generates a literal security alert filter' {
+        $value = 'x"; $($script:megCanary = 1); ''' 
+        $controls = @{ txtSecAlertId = @{ Text = '' }; txtSecAlertDaysBack = @{ Text = '7' }; txtSecAlertFilter = @{ Text = $value } }
+        $script:megCanary = 0
+        function Read-SyntheticAlert { param([int]$DaysBack, [string]$Filter) "$DaysBack|$Filter" }
+        $actual = & ([scriptblock]::Create('Read-SyntheticAlert' + (Get-CmdletOwnFlags -Cmdlet 'Get-SecurityAlerts')))
+        $actual | Should -BeExactly "7|$value"
+        $script:megCanary | Should -Be 0
+    }
+
+    It 'validates numeric input without accepting expressions or overflow' {
+        ConvertTo-MegPositiveInteger ' 007 ' | Should -BeExactly '7'
+        foreach ($bad in '0','-1','1.5','2147483648','1; Write-Output bad','$(1)') {
+            { ConvertTo-MegPositiveInteger $bad } | Should -Throw
+        }
+    }
+
+    It 'quotes Windows temporary paths containing spaces' {
+        Format-MegProcessPath 'C:\Some Folder\test.ps1' | Should -BeExactly '"C:\Some Folder\test.ps1"'
+        { Format-MegProcessPath 'C:\bad"path.ps1' } | Should -Throw
+    }
+}
+
+Describe 'Installer diagnostic and certificate safeguards' {
+    BeforeAll {
+        $literal = $script:installerAst.Right.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        }, $false)
+        $script:megInstallerText = $literal.Value
+        $tokens = $null
+        $errors = $null
+        $parsed = [System.Management.Automation.Language.Parser]::ParseInput($literal.Value, [ref]$tokens, [ref]$errors)
+        if ($errors.Count) { throw 'Installer parse failure' }
+        foreach ($name in 'Protect-MegLogText','Test-MegCertificateReadback','Add-CertificateViaPatchReconstruction') {
+            $node = $parsed.Find({
+                param($n)
+                $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
+            }, $false)
+            if (-not $node) { throw "Missing helper $name" }
+            . ([scriptblock]::Create($node.Extent.Text))
+        }
+    }
+
+    It 'redacts credential-bearing diagnostics and retains ordinary diagnostics' {
+        foreach ($secret in 'Authorization: Bearer fake-token','{"client_secret":"fake-value"}','refresh_token=example','proof: example','-----BEGIN PRIVATE KEY-----','eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.signature') {
+            Protect-MegLogText $secret | Should -BeExactly '[REDACTED: credential-bearing diagnostic]'
+        }
+        Protect-MegLogText 'Graph request denied: HTTP 403' | Should -BeExactly 'Graph request denied: HTTP 403'
+    }
+
+    It 'flattens multiline diagnostic messages' {
+        Protect-MegLogText ("first" + [char]13 + [char]10 + "second") | Should -BeExactly 'first  second'
+    }
+
+    BeforeEach {
+        $applicationId = '00000000-0000-0000-0000-000000000002'
+        $objectId = '00000000-0000-0000-0000-000000000003'
+        $now = [datetime]::Parse('2026-12-22T12:00:00Z').ToUniversalTime()
+        $publicBytes = [byte[]]@(1,2,3,4)
+        $credential = @{ keyId = 'new-key'; type = 'AsymmetricX509Cert'; usage = 'Verify'; key = [Convert]::ToBase64String($publicBytes); startDateTime = '2026-12-21T12:00:00Z'; endDateTime = '2027-01-21T12:00:00Z' }
+        $script:megCertResponse = @{ id = $objectId; appId = $applicationId; keyCredentials = @($credential, @{ keyId = 'old-key'; type = 'AsymmetricX509Cert'; usage = 'Verify'; key = 'AQ==' }) }
+        $argsCert = @{ ApplicationObjectId = $objectId; ApplicationId = $applicationId; PublicBytes = $publicBytes; Now = $now; Endpoint = 'https://graph.microsoft.com'; PreserveKeyIds = @('old-key'); ReadRequest = { param($Uri) $script:megCertResponse } }
+    }
+
+    It 'verifies exact active public certificate bytes and preserved old key' {
+        Test-MegCertificateReadback @argsCert | Should -BeTrue
+    }
+
+    It 'rejects missing or mismatched public certificate bytes' {
+        $credential.key = 'BQY='
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+    }
+
+    It 'rejects expired certificates' {
+        $credential.endDateTime = '2026-12-22T11:00:00Z'
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+    }
+
+    It 'rejects missing preserved credentials' {
+        $script:megCertResponse.keyCredentials = @($credential)
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+    }
+
+    It 'rejects wrong application identity and read failures' {
+        $script:megCertResponse.appId = 'wrong'
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+        $argsCert.ReadRequest = { throw 'Synthetic Graph error' }
+        { Test-MegCertificateReadback @argsCert } | Should -Throw
+    }
+
+    It 'refuses unsafe fallback reconstruction' {
+        { Add-CertificateViaPatchReconstruction } | Should -Throw '*existing certificate credentials must be preserved*'
+    }
+
+    It 'requires certificate verification before configuration is saved' {
+        $script:megInstallerText.IndexOf('if (-not (Test-MegCertificateReadback -ApplicationObjectId') | Should -BeGreaterThan 0
+        $script:megInstallerText.IndexOf('if (-not (Test-MegCertificateReadback -ApplicationObjectId') | Should -BeLessThan $script:megInstallerText.IndexOf('Set-Content -LiteralPath $configFilePath')
+        $script:megInstallerText | Should -Match 'Type REPLACE to confirm'
     }
 }

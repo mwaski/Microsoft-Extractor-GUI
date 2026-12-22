@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.1.2'
+$script:MegVersion = '0.1.3'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.1.2"
+$ScriptVersion = "0.1.3"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -170,6 +170,15 @@ catch {
 # ----------------------------------------
 $baseOutputDir = $ConfigRoot
 
+Function Protect-MegLogText {
+    param([string]$Message)
+    if ([string]::IsNullOrEmpty($Message)) { return '' }
+    if ($Message -match '(?i)(?:\bauthorization\s*[:=]|\bbearer\s+\S|\b(?:access[_ -]?token|refresh[_ -]?token|id[_ -]?token|client[_ -]?secret|client[_ -]?assertion|password|proof)\s*["'']?\s*[:=]|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)') {
+        return '[REDACTED: credential-bearing diagnostic]'
+    }
+    return ($Message -replace '[\x00-\x1F\x7F\u0085\u2028\u2029]', ' ')
+}
+
 Function Write-Log {
     param (
         [string]$Message,
@@ -177,7 +186,7 @@ Function Write-Log {
     )
 
     $timestamp = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
-    $logEntry = "$timestamp [$Level] $Message"
+    $logEntry = "$timestamp [$Level] $(Protect-MegLogText $Message)"
 
     switch ($Level) {
         "INFO" { Write-Host $logEntry -ForegroundColor Green }
@@ -350,8 +359,11 @@ try {
         Write-Host "Using Tenant ID as domain: $PrimaryDomain"
     }
 
+    if ($tenantId -ne $context.TenantId) { throw "Discovered tenant does not match authenticated tenant." }
     Write-Host "Final Tenant ID: $tenantId"
     Write-Host "Final Primary Domain: $PrimaryDomain"
+    $confirmation = Read-Host "Type the tenant ID shown above to authorize provisioning in this tenant"
+    if ($confirmation -ne $tenantId) { throw "Tenant confirmation did not match; provisioning cancelled." }
 }
 catch {
     Write-Host "Failed to retrieve tenant information: $($_.Exception.Message)"
@@ -425,6 +437,131 @@ $script:exchangePermissions = @(
     @{ id = "dc50a0fb-09a3-484d-be87-e023b12c6440"; type = "Role" }, # Exchange.ManageAsApp
     @{ id = "e2a3a72e-5f79-4c64-b1b1-878b674786c9"; type = "Role" }  # Mail.ReadWrite
 )
+
+
+# Independent read-back: GET only, never repairs or grants permissions.
+Function Get-MegGraphPage {
+    param([string]$Uri, [string]$Endpoint, [scriptblock]$ReadRequest)
+    $base = [uri]$Endpoint
+    $seen = @{}
+    while ($Uri) {
+        $target = [uri]$Uri
+        if (-not $target.IsAbsoluteUri -or $target.Scheme -ne 'https' -or $target.Authority -ne $base.Authority -or $target.UserInfo -or $target.Fragment) {
+            throw 'Unexpected Graph pagination URL.'
+        }
+        if ($seen.ContainsKey($Uri) -or $seen.Count -ge 10000) { throw 'Graph pagination did not complete safely.' }
+        $seen[$Uri] = $true
+        $page = & $ReadRequest $Uri
+        if ($null -eq $page -or $null -eq $page.value) { throw 'Graph collection response missing value.' }
+        foreach ($item in $page.value) { $item }
+        $Uri = $page.'@odata.nextLink'
+    }
+}
+
+Function Test-MegPermissionReadback {
+    param(
+        [guid]$TenantId,
+        [guid]$ApplicationId,
+        [guid]$ApplicationObjectId,
+        [guid]$ServicePrincipalId,
+        [string]$Endpoint,
+        [object[]]$Resources,
+        [scriptblock]$ReadRequest = { param($Uri) Invoke-MgGraphRequest -Method GET -Uri $Uri -ErrorAction Stop },
+        [scriptblock]$ReadContext = { Get-MgContext -ErrorAction Stop }
+    )
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $roleStatus = 'Unverified'
+    $roleTemplate = '29232cdf-9323-42fd-ade2-1d097af3e4de'
+    $identityOK = $false
+    $note = ''
+    try {
+        $context = & $ReadContext
+        if (-not $context -or $context.TenantId -ne $TenantId.ToString()) { throw 'Authenticated tenant mismatch.' }
+        $app = & $ReadRequest "$Endpoint/v1.0/applications/$ApplicationObjectId"
+        $sp = & $ReadRequest "$Endpoint/v1.0/servicePrincipals/$ServicePrincipalId"
+        if ($app.id -ne $ApplicationObjectId.ToString() -or $app.appId -ne $ApplicationId.ToString() -or
+            $sp.id -ne $ServicePrincipalId.ToString() -or $sp.appId -ne $ApplicationId.ToString()) { throw 'Application or service principal identity mismatch.' }
+        if ($null -eq $app.requiredResourceAccess) { throw 'Application manifest was not returned.' }
+        $identityOK = $true
+    }
+    catch { $note = 'Identity or manifest read failed; verification unavailable.' }
+
+    $assignmentsOK = $false
+    $assignments = @()
+    if ($identityOK) {
+        try {
+            $assignments = @(Get-MegGraphPage -Uri "$Endpoint/v1.0/servicePrincipals/$ServicePrincipalId/appRoleAssignments" -Endpoint $Endpoint -ReadRequest $ReadRequest)
+            if (@($assignments | Where-Object { $_.principalId -ne $ServicePrincipalId.ToString() -or -not $_.resourceId -or -not $_.appRoleId }).Count) { throw 'Unexpected assignment response.' }
+            $assignmentsOK = $true
+        }
+        catch { $note = 'Application role assignment read incomplete; consent unverified.' }
+    }
+
+    $expectedKeys = @{}
+    $resolvedIds = @{}
+    foreach ($resource in $Resources) {
+        $resourceOK = $false
+        $resourceSp = $null
+        if ($identityOK) {
+            try {
+                $found = @(Get-MegGraphPage -Uri "$Endpoint/v1.0/servicePrincipals?%24filter=appId%20eq%20%27$($resource.AppId)%27&%24select=id,appId,appRoles" -Endpoint $Endpoint -ReadRequest $ReadRequest)
+                if ($found.Count -ne 1 -or $found[0].appId -ne $resource.AppId -or -not $found[0].id -or $null -eq $found[0].appRoles) { throw 'Resource identity or roles unavailable.' }
+                $resourceSp = $found[0]
+                $resolvedIds[$resourceSp.id] = $resource.Label
+                $resourceOK = $true
+            }
+            catch { Write-Verbose "Resource read unavailable: $($resource.Label)" }
+        }
+        foreach ($permission in $resource.Permissions) {
+            $id = [string]$permission.id
+            $manifest = 'Unverified'
+            $definition = 'Unverified'
+            $consent = 'Unverified'
+            $name = $id
+            if ($identityOK) {
+                $declared = @($app.requiredResourceAccess | Where-Object { $_.resourceAppId -eq $resource.AppId } | ForEach-Object { $_.resourceAccess } | Where-Object { $_.id -eq $id -and $_.type -eq 'Role' })
+                $manifest = if ($declared.Count) { 'Present' } else { 'Missing' }
+            }
+            if ($resourceOK) {
+                $key = "$($resourceSp.id)/$id"
+                $expectedKeys[$key] = $true
+                $defs = @($resourceSp.appRoles | Where-Object { $_.id -eq $id })
+                if ($defs.Count -eq 1) {
+                    $name = $defs[0].value
+                    $definition = if ($defs[0].isEnabled -eq $true -and $defs[0].allowedMemberTypes -contains 'Application') { 'Valid' } else { 'DisabledOrWrongType' }
+                } else { $definition = 'NotFoundOrAmbiguous' }
+                if ($assignmentsOK) {
+                    $grants = @($assignments | Where-Object { $_.resourceId -eq $resourceSp.id -and $_.appRoleId -eq $id })
+                    $consent = if ($grants.Count) { 'Granted' } else { 'Missing' }
+                }
+            }
+            $rows.Add([pscustomobject]@{ Resource = $resource.Label; RoleId = $id; Name = $name; Manifest = $manifest; Definition = $definition; Consent = $consent })
+        }
+    }
+    $extra = @()
+    if ($assignmentsOK) {
+        $extra = @($assignments | Where-Object { $resolvedIds.ContainsKey($_.resourceId) -and -not $expectedKeys.ContainsKey("$($_.resourceId)/$($_.appRoleId)") } | ForEach-Object { [pscustomobject]@{ resourceId = [string]$_.resourceId; appRoleId = [string]$_.appRoleId } })
+    }
+    if ($identityOK) {
+        try {
+            $roles = @(Get-MegGraphPage -Uri "$Endpoint/v1.0/directoryRoles?%24filter=roleTemplateId%20eq%20%27$roleTemplate%27" -Endpoint $Endpoint -ReadRequest $ReadRequest)
+            if ($roles.Count -eq 0) { $roleStatus = 'Missing' }
+            elseif ($roles.Count -eq 1 -and $roles[0].roleTemplateId -eq $roleTemplate -and $roles[0].id) {
+                $members = @(Get-MegGraphPage -Uri "$Endpoint/v1.0/directoryRoles/$($roles[0].id)/members" -Endpoint $Endpoint -ReadRequest $ReadRequest)
+                $roleStatus = if (@($members | Where-Object { $_.id -eq $ServicePrincipalId.ToString() }).Count) { 'Assigned' } else { 'Missing' }
+            }
+        }
+        catch { $roleStatus = 'Unverified' }
+    }
+    $verified = @($rows | Where-Object { $_.Manifest -eq 'Present' -and $_.Definition -eq 'Valid' -and $_.Consent -eq 'Granted' }).Count
+    [pscustomobject]@{
+        CheckedUtc = [datetime]::UtcNow.ToString('o'); TenantId = $TenantId.ToString(); ApplicationId = $ApplicationId.ToString()
+        ServicePrincipalId = $ServicePrincipalId.ToString(); IdentityVerified = $identityOK; AssignmentReadComplete = $assignmentsOK
+        Expected = $rows.Count; Verified = $verified; Permissions = @($rows.ToArray()); ExtraAssignments = $extra
+        ExchangeAdministrator = $roleStatus; Note = $note
+        Status = if ($identityOK -and $assignmentsOK -and $rows.Count -gt 0 -and $verified -eq $rows.Count -and $roleStatus -eq 'Assigned') { 'Verified' } else { 'NotVerified' }
+    }
+}
 
 Function Set-ApiPermissions {
     param (
@@ -530,7 +667,7 @@ Function Grant-AdminConsent {
                 }
                 $codeSuffix = if ($errCode) { " [$errCode]" } else { '' }
                 Write-Log "Failed to grant $($target.ResourceLabel) appRole $($target.AppRoleId)$codeSuffix : $msg" -Level "WARNING"
-                if ($detail) { Write-Log "  Detail: $detail" -Level "WARNING" }
+                if ($detail) { Write-Log "Raw Graph response omitted for credential protection." -Level "WARNING" }
             }
         }
     }
@@ -600,8 +737,7 @@ Function New-M365Application {
         Write-Log "Failed to register application! Error: $($_.Exception.Message)" -Level "ERROR"
 
         if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-            Write-Log "Raw ErrorDetails.Message:" -Level "ERROR"
-            Write-Log "$($_.ErrorDetails.Message)" -Level "ERROR"
+            Write-Log "Raw Graph response omitted for credential protection." -Level "ERROR"
 
             try {
                 $parsedError = $_.ErrorDetails.Message | ConvertFrom-Json
@@ -699,10 +835,10 @@ try {
         -Subject "CN=$appName" `
         -KeyAlgorithm RSA `
         -KeyLength 2048 `
-        -KeyExportPolicy Exportable `
+        -KeyExportPolicy NonExportable `
         -HashAlgorithm SHA256 `
         -Provider "Microsoft Enhanced RSA and AES Cryptographic Provider" `
-        -NotAfter (Get-Date).AddDays(30)
+        -NotAfter (Get-Date).AddDays(30) -ErrorAction Stop
     Write-Log "Self-signed certificate created successfully. Thumbprint: $($cert.Thumbprint)"
 }
 catch {
@@ -710,12 +846,12 @@ catch {
     return
 }
 
-$certFilename = "$appName-$PrimaryDomain.cer"
+$certFilename = "$appName-$PrimaryDomain-$($cert.Thumbprint).cer"
 $certPath = Join-Path -Path $configDir -ChildPath $certFilename
 
 Write-Log "Exporting the certificate to: $certPath"
 try {
-    Export-Certificate -Cert $cert -FilePath $certPath
+    Export-Certificate -Cert $cert -FilePath $certPath -ErrorAction Stop
     if (-not (Test-Path -Path $certPath)) {
         Write-Log "Failed to export the .cer file. Exiting..." -Level "ERROR"
         return
@@ -741,136 +877,55 @@ Function Add-CertificateViaAddKey {
 
     $addKeyResult = Invoke-MgGraphRequest -Method POST -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)/addKey" `
         -Body $addKeyBodyJson `
-        -ContentType "application/json"
+        -ContentType "application/json" -ErrorAction Stop
 
     Write-Log "New certificate added successfully alongside existing certificates!" -Level "INFO"
     Write-Log "Added certificate key ID: $($addKeyResult.keyId)" -Level "INFO"
 }
 
 Function Add-CertificateViaPatchReconstruction {
-    try {
-        $currentApp = Invoke-MgGraphRequest -Method GET -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)"
+    throw 'Automatic reconstruction refused: existing certificate credentials must be preserved. Use an authorized manual add or explicit replacement workflow.'
+}
 
-        $reconstructedCerts = @()
-        $skippedCerts = 0
-
-        foreach ($existingCert in $currentApp.keyCredentials) {
-            $localCert = $null
-            try {
-                $localCerts = Get-ChildItem -Path "Cert:\CurrentUser\My" -ErrorAction SilentlyContinue
-                foreach ($c in $localCerts) {
-                    $certData = [System.Convert]::ToBase64String($c.RawData)
-                    if ($existingCert.key -and $existingCert.key -eq $certData) {
-                        $localCert = $c
-                        break
-                    }
-
-                    if ($existingCert.displayName -and $c.Thumbprint -and $existingCert.displayName.Contains($c.Thumbprint.Substring(0, 8))) {
-                        $localCert = $c
-                        break
-                    }
-                }
-            }
-            catch {
-                Write-Log "Error searching local certificates: $($_.Exception.Message)" -Level "INFO"
-            }
-
-            if ($localCert) {
-                $reconstructedCerts += @{
-                    type          = "AsymmetricX509Cert"
-                    usage         = "Verify"
-                    key           = [System.Convert]::ToBase64String($localCert.RawData)
-                    displayName   = $existingCert.displayName
-                    startDateTime = $localCert.NotBefore.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    endDateTime   = $localCert.NotAfter.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-                }
-            }
-            elseif ($existingCert.key -and -not [string]::IsNullOrEmpty($existingCert.key)) {
-                $preservedCert = @{
-                    type        = $existingCert.type
-                    usage       = $existingCert.usage
-                    key         = $existingCert.key
-                    displayName = $existingCert.displayName
-                }
-
-                if ($existingCert.startDateTime) {
-                    try {
-                        $preservedCert.startDateTime = ([DateTime]::Parse($existingCert.startDateTime)).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    }
-                    catch {
-                        $preservedCert.startDateTime = $existingCert.startDateTime
-                    }
-                }
-
-                if ($existingCert.endDateTime) {
-                    try {
-                        $preservedCert.endDateTime = ([DateTime]::Parse($existingCert.endDateTime)).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-                    }
-                    catch {
-                        $preservedCert.endDateTime = $existingCert.endDateTime
-                    }
-                }
-
-                $reconstructedCerts += $preservedCert
-            }
-            else {
-                Write-Log "Cannot reconstruct certificate '$($existingCert.displayName)' - no key data and not found locally" -Level "WARNING"
-                $skippedCerts++
-            }
-        }
-
-        $reconstructedCerts += $newCertificate
-
-        $successRate = if ($currentApp.keyCredentials.Count -gt 0) {
-            ($reconstructedCerts.Count - 1) / $currentApp.keyCredentials.Count
-        }
-        else {
-            1.0
-        }
-
-        if ($skippedCerts -eq 0 -or $successRate -ge 0.8) {
-            $keyCredentialBody = @{
-                keyCredentials = $reconstructedCerts
-            } | ConvertTo-Json -Depth 4
-
-            Invoke-MgGraphRequest -Method PATCH -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)" `
-                -Body $keyCredentialBody `
-                -ContentType "application/json"
-
-            Write-Log "SUCCESS: Certificate added using enhanced PATCH method!" -Level "INFO"
-            if ($skippedCerts -gt 0) {
-                Write-Log "Note: $skippedCerts certificate(s) could not be preserved and were removed." -Level "WARNING"
-            }
-        }
-        else {
-            Write-Log "Reconstruction success rate too low ($([int]($successRate * 100))%). Cannot safely preserve existing certificates." -Level "WARNING"
-            Write-Log "IMPORTANT: Automatic certificate addition skipped to preserve existing certificates." -Level "WARNING"
-            Write-Log "Certificate file location: $certPath" -Level "INFO"
-            Write-Log "" -Level "INFO"
-            Write-Log "MANUAL CERTIFICATE ADDITION REQUIRED:" -Level "INFO"
-            Write-Log "- Open Azure Portal > Azure Active Directory > App registrations" -Level "INFO"
-            Write-Log "- Find '$appName' application" -Level "INFO"
-            Write-Log "- Go to 'Certificates & secrets'" -Level "INFO"
-            Write-Log "- Upload the certificate file: $certPath" -Level "INFO"
-            Write-Log "" -Level "INFO"
-            Write-Log "ALTERNATIVE: Use -NewCert parameter to replace all existing certificates" -Level "INFO"
-            Write-Log "The application can continue to use existing certificates for now." -Level "INFO"
-        }
+Function Test-MegCertificateReadback {
+    param(
+        [guid]$ApplicationObjectId,
+        [guid]$ApplicationId,
+        [byte[]]$PublicBytes,
+        [datetime]$Now = [datetime]::UtcNow,
+        [object[]]$PreserveKeyIds = @(),
+        [string]$Endpoint,
+        [scriptblock]$ReadRequest = { param($Uri) Invoke-MgGraphRequest -Method GET -Uri $Uri -ErrorAction Stop }
+    )
+    $app = & $ReadRequest "$Endpoint/v1.0/applications/$($ApplicationObjectId)?%24select=id,appId,keyCredentials"
+    if ($app.id -ne $ApplicationObjectId.ToString() -or $app.appId -ne $ApplicationId.ToString() -or $null -eq $app.keyCredentials) {
+        throw 'Certificate read-back application identity or credentials unavailable.'
     }
-    catch {
-        Write-Log "Enhanced PATCH method failed: $($_.Exception.Message)" -Level "ERROR"
-        if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-            Write-Log "PATCH error details: $($_.ErrorDetails.Message)" -Level "ERROR"
-        }
-        Write-Log "Certificate addition failed. Manual addition required." -Level "WARNING"
-        Write-Log "Certificate file location: $certPath" -Level "INFO"
+    foreach ($keyId in $PreserveKeyIds) {
+        if (-not @($app.keyCredentials | Where-Object { $_.keyId -eq $keyId }).Count) { throw 'Previously registered certificate missing after upload.' }
     }
+    $encoded = [Convert]::ToBase64String($PublicBytes)
+    $matchingCredentials = @($app.keyCredentials | Where-Object {
+        $_.type -eq 'AsymmetricX509Cert' -and $_.usage -eq 'Verify' -and $_.key -ceq $encoded -and
+        $_.keyId -and $_.startDateTime -and $_.endDateTime -and
+        ([datetimeoffset]$_.startDateTime).UtcDateTime -le $Now.ToUniversalTime() -and
+        ([datetimeoffset]$_.endDateTime).UtcDateTime -gt $Now.ToUniversalTime()
+    })
+    if ($matchingCredentials.Count -ne 1) { throw 'Expected active certificate was not uniquely verified by public certificate bytes.' }
+    return $true
 }
 
 Write-Log "Uploading certificate to Azure AD application..."
 try {
     $certBytes = [System.IO.File]::ReadAllBytes($certPath)
     $certificateValue = [System.Convert]::ToBase64String($certBytes)
+    if (-not $cert.HasPrivateKey -or $certificateValue -cne [Convert]::ToBase64String($cert.RawData)) { throw "Local certificate export does not match the private-key certificate." }
+    $beforeUpload = Invoke-MgGraphRequest -Method GET -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)?%24select=id,appId,keyCredentials" -ErrorAction Stop
+    if ($beforeUpload.id -ne $appDetails.Id -or $beforeUpload.appId -ne $ApplicationId -or $null -eq $beforeUpload.keyCredentials) { throw "Cannot verify existing certificate inventory." }
+    $preserveKeyIds = @()
+    if (-not $NewCert) {
+        $preserveKeyIds = @($beforeUpload.keyCredentials | ForEach-Object { if (-not $_.keyId) { throw "Existing certificate ID unavailable." }; $_.keyId })
+    }
 
     $certStart = $cert.NotBefore.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     $certEnd = $cert.NotAfter.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
@@ -887,6 +942,7 @@ try {
     if ($NewCert) {
         Write-Log "NEW CERT MODE: Replacing existing certificates with new certificate..." -Level "INFO"
         Write-Log "This will overwrite any existing certificates in the Azure AD application." -Level "WARNING"
+        if ((Read-Host "Type REPLACE to confirm removal of all existing application certificates") -cne "REPLACE") { throw "Certificate replacement cancelled." }
 
         $keyCredentialBody = @{
             keyCredentials = @($newCertificate)
@@ -895,7 +951,7 @@ try {
         try {
             Invoke-MgGraphRequest -Method PATCH -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)" `
                 -Body $keyCredentialBody `
-                -ContentType "application/json"
+                -ContentType "application/json" -ErrorAction Stop
 
             Write-Log "Certificate uploaded successfully! Existing certificates have been replaced." -Level "INFO"
             Write-Log "Certificate display name: $($newCertificate.displayName)" -Level "INFO"
@@ -903,14 +959,15 @@ try {
         catch {
             Write-Log "Failed to upload certificate: $($_.Exception.Message)" -Level "ERROR"
             if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-                Write-Log "Error details: $($_.ErrorDetails.Message)" -Level "ERROR"
+                Write-Log "Raw Graph response omitted for credential protection." -Level "ERROR"
             }
             Write-Log "Certificate upload failed. You may need to manually add the certificate." -Level "WARNING"
+            throw
         }
     }
     else {
         Write-Log "Retrieving existing certificates from application..."
-        $existingApp = Invoke-MgGraphRequest -Method GET -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)"
+        $existingApp = $beforeUpload
 
         if ($existingApp.keyCredentials -and $existingApp.keyCredentials.Count -gt 0) {
             Write-Log "Found $($existingApp.keyCredentials.Count) existing certificate(s) in Azure AD application."
@@ -986,7 +1043,7 @@ try {
                     catch {
                         Write-Log "AddKey method with proof-of-possession failed: $($_.Exception.Message)" -Level "WARNING"
                         if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-                            Write-Log "AddKey error details: $($_.ErrorDetails.Message)" -Level "WARNING"
+                            Write-Log "Raw Graph response omitted for credential protection." -Level "WARNING"
                         }
 
                         try {
@@ -1024,20 +1081,23 @@ try {
 
             Invoke-MgGraphRequest -Method PATCH -Uri "$GraphEndpoint/v1.0/applications/$($appDetails.Id)" `
                 -Body $keyCredentialBody `
-                -ContentType "application/json"
+                -ContentType "application/json" -ErrorAction Stop
 
             Write-Log "Certificate uploaded successfully!" -Level "INFO"
         }
     }
 
+    if (-not (Test-MegCertificateReadback -ApplicationObjectId $appDetails.Id -ApplicationId $ApplicationId -PublicBytes $certBytes -PreserveKeyIds $preserveKeyIds -Endpoint $GraphEndpoint)) { throw "Certificate read-back failed." }
+    Write-Log "Certificate independently verified; local configuration may now be saved." -Level "INFO"
     Write-Log "Local certificate file created at: $certPath" -Level "INFO"
 }
 catch {
     Write-Log "Failed to upload certificate to Azure AD: $($_.Exception.Message)" -Level "ERROR"
     if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-        Write-Log "Error details: $($_.ErrorDetails.Message)" -Level "ERROR"
+        Write-Log "Raw Graph response omitted for credential protection." -Level "ERROR"
     }
-    Write-Log "You may need to manually add the certificate to the application." -Level "WARNING"
+    Write-Log "Certificate upload failed; existing configuration will not be replaced." -Level "ERROR"
+    throw
 }
 
 # ----------------------------------------
@@ -1231,6 +1291,29 @@ if ($appCreatedInThisSession) {
 else {
     Write-Log "Using existing application - skipping Exchange Administrator role assignment." -Level "INFO"
 }
+
+# ----------------------------------------
+# Read-only permission / consent / role verification (all setup paths)
+# ----------------------------------------
+try {
+    $verificationResources = @(
+        @{ Label = 'Graph'; AppId = $script:graphResourceAppId; Permissions = $script:graphPermissions },
+        @{ Label = 'Exchange'; AppId = $script:exchangeResourceAppId; Permissions = $script:exchangePermissions }
+    )
+    $verification = Test-MegPermissionReadback -TenantId $tenantId -ApplicationId $ApplicationId -ApplicationObjectId $appObjectId -ServicePrincipalId $servicePrincipal.id -Endpoint $GraphEndpoint -Resources $verificationResources
+    Write-Log "Independent read-back: $($verification.Verified)/$($verification.Expected) expected permission entries verified; Exchange Administrator: $($verification.ExchangeAdministrator); status: $($verification.Status)"
+    foreach ($entry in $verification.Permissions) {
+        $level = if ($entry.Manifest -eq 'Present' -and $entry.Definition -eq 'Valid' -and $entry.Consent -eq 'Granted') { 'INFO' } else { 'WARNING' }
+        Write-Log "$($entry.Resource) $($entry.Name) [$($entry.RoleId)]: manifest=$($entry.Manifest), definition=$($entry.Definition), consent=$($entry.Consent)" -Level $level
+    }
+    if ($verification.Note) { Write-Log $verification.Note -Level 'WARNING' }
+    foreach ($extra in $verification.ExtraAssignments) { Write-Log "Unexpected assignment on reviewed resource: $($extra.resourceId)/$($extra.appRoleId)" -Level 'WARNING' }
+    if ($verification.Status -ne 'Verified') { Write-Log 'Permission verification incomplete; do not assume collection readiness. No automatic repair attempted.' -Level 'WARNING' }
+    $reportPath = Join-Path $configDir ("permission-verification-{0}-{1}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [guid]::NewGuid().ToString('N'))
+    $verification | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $reportPath -Encoding UTF8 -ErrorAction Stop
+    Write-Log "Permission verification report: $reportPath"
+}
+catch { Write-Log 'Independent permission verification or report write failed; readiness remains unverified.' -Level 'WARNING' }
 
 # ----------------------------------------
 # Load Config Back In (for command generation)
@@ -2207,15 +2290,39 @@ function Format-InternetMessageId {
 }
 
 # One quoted comma-separated string: "a@x.com,b@x.com"
+# Encode text as PowerShell data, never as executable syntax. PowerShell also
+# recognizes typographic quotation marks as delimiters; double those too.
+function Format-MegLiteral {
+    param([AllowEmptyString()][string]$Value)
+    return "'" + ($Value -replace "['\u2018\u2019\u201A\u201B]", '$0$0') + "'"
+}
+
+function ConvertTo-MegPositiveInteger {
+    param([string]$Value)
+    $number = 0
+    if (-not [int]::TryParse($Value, [ref]$number) -or $number -le 0) {
+        throw 'Collection numeric parameter must be a positive 32-bit integer.'
+    }
+    return $number.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Format-MegProcessPath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or $Path -match '["\x00-\x1F]' -or $Path.EndsWith('\')) {
+        throw 'Invalid temporary script path.'
+    }
+    return '"' + $Path + '"'
+}
+
 function Format-CommaString {
     param([string[]]$Values)
-    '"' + ($Values -join ',') + '"'
+    Format-MegLiteral ($Values -join ',')
 }
 
 # PowerShell array literal: "a@x.com","b@x.com"
 function Format-PsArray {
     param([string[]]$Values)
-    ($Values | ForEach-Object { '"{0}"' -f $_ }) -join ','
+    ($Values | ForEach-Object { Format-MegLiteral $_ }) -join ','
 }
 
 # How each cmdlet's -UserIds parameter accepts multiple values (verified against
@@ -2310,7 +2417,7 @@ function Get-GlobalFlags {
                 'Array'       { [void]$sb.Append(" -UserIds $(Format-PsArray $users)") }
                 'Single'      {
                     # Multiple users are fanned out per-command by Build-CommandText
-                    if ($users.Count -eq 1) { [void]$sb.Append(" -UserIds `"$($users[0])`"") }
+                    if ($users.Count -eq 1) { [void]$sb.Append(" -UserIds $(Format-MegLiteral ($users[0]))") }
                 }
                 default       { [void]$sb.Append(" -UserIds $(Format-CommaString $users)") }
             }
@@ -2320,17 +2427,17 @@ function Get-GlobalFlags {
         $output = if ($controls.cmbGlobalOutput.SelectedItem) { $controls.cmbGlobalOutput.SelectedItem.Content } else { '' }
         $unsupported = $script:cmdletUnsupportedOutputs[$Cmdlet]
         if ($output -and -not ($unsupported -and ($unsupported -contains $output))) {
-            [void]$sb.Append(" -Output $output")
+            [void]$sb.Append(" -Output $(Format-MegLiteral $output)")
         }
     }
     if ($caps -contains 'Encoding') {
         $encodingRaw = if ($controls.cmbGlobalEncoding.SelectedItem) { $controls.cmbGlobalEncoding.SelectedItem.Content } else { $controls.cmbGlobalEncoding.Text }
         $encoding = @(Split-MultiValue $encodingRaw) | Select-Object -First 1
-        if ($encoding) { [void]$sb.Append(" -Encoding $encoding") }
+        if ($encoding) { [void]$sb.Append(" -Encoding $(Format-MegLiteral $encoding)") }
     }
     if ($caps -contains 'LogLevel') {
         $logLevel = if ($controls.cmbGlobalLogLevel.SelectedItem) { $controls.cmbGlobalLogLevel.SelectedItem.Content } else { '' }
-        if ($logLevel) { [void]$sb.Append(" -LogLevel $logLevel") }
+        if ($logLevel) { [void]$sb.Append(" -LogLevel $(Format-MegLiteral $logLevel)") }
     }
     if ($caps -contains 'MergeOutput' -and $controls.cbGlobalMergeOutput.IsChecked) {
         [void]$sb.Append(' -MergeOutput')
@@ -2347,43 +2454,43 @@ function Get-CmdletOwnFlags {
     switch ($Cmdlet) {
         'Get-UAL' {
             $g = $controls.cmbUalClassicGroup.SelectedItem
-            if ($g -and $g.Content) { [void]$sb.Append(" -Group $($g.Content)") }
+            if ($g -and $g.Content) { [void]$sb.Append(" -Group $(Format-MegLiteral ($g.Content))") }
             $recordTypes = Split-MultiValue $controls.txtUalClassicRecordType.Text
             if ($recordTypes.Count -gt 0)                 { [void]$sb.Append(" -RecordType $(Format-PsArray $recordTypes)") }
             $operations = Split-MultiValue $controls.txtUalClassicOperation.Text -CommaOnly
             if ($operations.Count -gt 0)                  { [void]$sb.Append(" -Operations $(Format-PsArray $operations)") }
-            if ($controls.txtUalClassicIp.Text)           { [void]$sb.Append(" -IPAddresses `"$($controls.txtUalClassicIp.Text)`"") }
-            if ($controls.txtUalClassicObjectIds.Text)    { [void]$sb.Append(" -ObjectIDs `"$($controls.txtUalClassicObjectIds.Text)`"") }
-            if ($controls.txtUalClassicInterval.Text)     { [void]$sb.Append(" -Interval $($controls.txtUalClassicInterval.Text)") }
-            if ($controls.txtUalClassicTargetEvents.Text) { [void]$sb.Append(" -TargetEventsPerWindow $($controls.txtUalClassicTargetEvents.Text)") }
+            if ($controls.txtUalClassicIp.Text)           { [void]$sb.Append(" -IPAddresses $(Format-MegLiteral ($controls.txtUalClassicIp.Text))") }
+            if ($controls.txtUalClassicObjectIds.Text)    { [void]$sb.Append(" -ObjectIDs $(Format-MegLiteral ($controls.txtUalClassicObjectIds.Text))") }
+            if ($controls.txtUalClassicInterval.Text)     { [void]$sb.Append(" -Interval $(ConvertTo-MegPositiveInteger ($controls.txtUalClassicInterval.Text))") }
+            if ($controls.txtUalClassicTargetEvents.Text) { [void]$sb.Append(" -TargetEventsPerWindow $(ConvertTo-MegPositiveInteger ($controls.txtUalClassicTargetEvents.Text))") }
             if ($controls.cbUalClassicAuditDataOnly.IsChecked) { [void]$sb.Append(' -AuditDataOnly') }
         }
         'Get-Email' {
             $imid = Format-InternetMessageId $controls.txtEmailInternetMessageId.Text
-            if ($imid)                                    { [void]$sb.Append(" -InternetMessageId `"$imid`"") }
-            if ($controls.txtEmailInputFile.Text)         { [void]$sb.Append(" -inputFile `"$($controls.txtEmailInputFile.Text)`"") }
+            if ($imid)                                    { [void]$sb.Append(" -InternetMessageId $(Format-MegLiteral $imid)") }
+            if ($controls.txtEmailInputFile.Text)         { [void]$sb.Append(" -inputFile $(Format-MegLiteral ($controls.txtEmailInputFile.Text))") }
             if ($controls.cbEmailAttachment.IsChecked)        { [void]$sb.Append(' -Attachment $true') }
             if ($controls.cbEmailDownloadDuplicates.IsChecked){ [void]$sb.Append(' -DownloadDuplicates $true') }
         }
         'Get-Attachment' {
             $imid = Format-InternetMessageId $controls.txtEmailInternetMessageId.Text
-            if ($imid) { [void]$sb.Append(" -InternetMessageId `"$imid`"") }
+            if ($imid) { [void]$sb.Append(" -InternetMessageId $(Format-MegLiteral $imid)") }
         }
         'Show-Email' {
             $imid = Format-InternetMessageId $controls.txtEmailInternetMessageId.Text
-            if ($imid) { [void]$sb.Append(" -InternetMessageId `"$imid`"") }
+            if ($imid) { [void]$sb.Append(" -InternetMessageId $(Format-MegLiteral $imid)") }
         }
         'Get-Sessions' {
             # Module compares -IP with -eq against ClientIPAddress: single IP only
             $ips = Split-MultiValue $controls.txtMailItemsIp.Text
-            if ($ips.Count -gt 0) { [void]$sb.Append(" -IP `"$($ips[0])`"") }
+            if ($ips.Count -gt 0) { [void]$sb.Append(" -IP $(Format-MegLiteral ($ips[0]))") }
         }
         'Get-MessageIDs' {
             $ips = Split-MultiValue $controls.txtMailItemsIp.Text
-            if ($ips.Count -gt 0)                    { [void]$sb.Append(" -IP `"$($ips[0])`"") }
-            if ($controls.txtMailItemsSessions.Text) { [void]$sb.Append(" -Sessions `"$($controls.txtMailItemsSessions.Text)`"") }
+            if ($ips.Count -gt 0)                    { [void]$sb.Append(" -IP $(Format-MegLiteral ($ips[0]))") }
+            if ($controls.txtMailItemsSessions.Text) { [void]$sb.Append(" -Sessions $(Format-MegLiteral ($controls.txtMailItemsSessions.Text))") }
             $d = $controls.cmbMailItemsDownload.SelectedItem
-            if ($d -and $d.Content) { [void]$sb.Append(" -Download $($d.Content)") }
+            if ($d -and $d.Content) { [void]$sb.Append(" -Download $(Format-MegLiteral ($d.Content))") }
         }
         'Get-GraphEntraSignInLogs' {
             $eventTypes = Split-MultiValue $controls.txtEntraEventTypes.Text
@@ -2399,14 +2506,14 @@ function Get-CmdletOwnFlags {
             if ($controls.cbRolesIncludeEmpty.IsChecked) { [void]$sb.Append(' -IncludeEmptyRoles') }
         }
         'Get-SecureScore' {
-            $c = $controls.cmbSecScoreCategory.SelectedItem; if ($c -and $c.Content) { [void]$sb.Append(" -Category $($c.Content)") }
-            $s = $controls.cmbSecScoreService.SelectedItem;  if ($s -and $s.Content) { [void]$sb.Append(" -Service $($s.Content)") }
-            $f = $controls.cmbSecScoreStatus.SelectedItem;   if ($f -and $f.Content) { [void]$sb.Append(" -StatusFilter $($f.Content)") }
+            $c = $controls.cmbSecScoreCategory.SelectedItem; if ($c -and $c.Content) { [void]$sb.Append(" -Category $(Format-MegLiteral ($c.Content))") }
+            $s = $controls.cmbSecScoreService.SelectedItem;  if ($s -and $s.Content) { [void]$sb.Append(" -Service $(Format-MegLiteral ($s.Content))") }
+            $f = $controls.cmbSecScoreStatus.SelectedItem;   if ($f -and $f.Content) { [void]$sb.Append(" -StatusFilter $(Format-MegLiteral ($f.Content))") }
         }
         'Get-SecurityAlerts' {
-            if ($controls.txtSecAlertId.Text)       { [void]$sb.Append(" -AlertId `"$($controls.txtSecAlertId.Text)`"") }
-            if ($controls.txtSecAlertDaysBack.Text) { [void]$sb.Append(" -DaysBack $($controls.txtSecAlertDaysBack.Text)") }
-            if ($controls.txtSecAlertFilter.Text)   { [void]$sb.Append(" -Filter `"$($controls.txtSecAlertFilter.Text)`"") }
+            if ($controls.txtSecAlertId.Text)       { [void]$sb.Append(" -AlertId $(Format-MegLiteral ($controls.txtSecAlertId.Text))") }
+            if ($controls.txtSecAlertDaysBack.Text) { [void]$sb.Append(" -DaysBack $(ConvertTo-MegPositiveInteger ($controls.txtSecAlertDaysBack.Text))") }
+            if ($controls.txtSecAlertFilter.Text)   { [void]$sb.Append(" -Filter $(Format-MegLiteral ($controls.txtSecAlertFilter.Text))") }
         }
     }
 
@@ -2452,11 +2559,11 @@ function Get-UalOptionFlags {
     )
     foreach ($i in $stringInputs) {
         $val = $controls[$i.Ctl].Text
-        if ($val) { [void]$sb.Append(" -$($i.Param) `"$val`"") }
+        if ($val) { [void]$sb.Append(" -$($i.Param) $(Format-MegLiteral $val)") }
     }
 
     $maxEvents = $controls.txtUalMaxEvents.Text
-    if ($maxEvents) { [void]$sb.Append(" -MaxEventsPerFile $maxEvents") }
+    if ($maxEvents) { [void]$sb.Append(" -MaxEventsPerFile $(ConvertTo-MegPositiveInteger $maxEvents)") }
 
     if ($controls.cbUalSplitFiles.IsChecked) { [void]$sb.Append(' -SplitFiles') }
     if ($controls.cbUalUseV1.IsChecked)      { [void]$sb.Append(' -UseV1') }
@@ -2471,13 +2578,13 @@ function Add-WrappedCmdlet {
         [string]$Line,
         [System.Text.StringBuilder]$PreviewSb
     )
-    $labelEsc = $Label -replace "'", "''"
+    $labelEsc = Format-MegLiteral $Label
     [void]$Sb.AppendLine("try {")
-    [void]$Sb.AppendLine("    Write-Host '[RUN] $labelEsc' -ForegroundColor Cyan")
+    [void]$Sb.AppendLine("    Write-Host ('[RUN] ' + $labelEsc) -ForegroundColor Cyan")
     [void]$Sb.AppendLine("    $Line")
     [void]$Sb.AppendLine("} catch {")
-    [void]$Sb.AppendLine("    `$script:m365Failures += '$labelEsc'")
-    [void]$Sb.AppendLine("    Write-Host ('[ERROR] $labelEsc : ' + `$_.Exception.Message) -ForegroundColor Red")
+    [void]$Sb.AppendLine("    `$script:m365Failures += $labelEsc")
+    [void]$Sb.AppendLine("    Write-Host ('[ERROR] ' + $labelEsc + ' : ' + `$_.Exception.Message) -ForegroundColor Red")
     [void]$Sb.AppendLine("}")
     [void]$Sb.AppendLine("")
 
@@ -2572,6 +2679,21 @@ function Build-CommandText {
         }
     }
 
+    $numericInputs = @()
+    if ($exoSelected -contains 'Get-UAL') {
+        $numericInputs += @{ Label = 'UAL Interval'; Value = $controls.txtUalClassicInterval.Text }
+        $numericInputs += @{ Label = 'UAL TargetEventsPerWindow'; Value = $controls.txtUalClassicTargetEvents.Text }
+    }
+    if ($graphSelected -contains 'Get-SecurityAlerts') {
+        $numericInputs += @{ Label = 'Security alerts DaysBack'; Value = $controls.txtSecAlertDaysBack.Text }
+    }
+    foreach ($entry in $numericInputs) {
+        if ($entry.Value) {
+            try { $null = ConvertTo-MegPositiveInteger $entry.Value }
+            catch { $errs += "$($entry.Label): enter a positive integer." }
+        }
+    }
+
     $controls.txtErrors.Text = ($errs -join [Environment]::NewLine)
     if ($errs.Count -gt 0) {
         $controls.txtWarnings.Text = ($warns -join [Environment]::NewLine)
@@ -2584,7 +2706,7 @@ function Build-CommandText {
     $exoPreviewSb   = New-Object System.Text.StringBuilder
 
     if ($graphSelected.Count -gt 0 -or $ualRange) {
-        $connectLine = "Connect-MgGraph -ClientId `"$appId`" -TenantId `"$tenantId`" -CertificateThumbprint `"$thumbprint`" -NoWelcome"
+        $connectLine = "Connect-MgGraph -ClientId $(Format-MegLiteral $appId) -TenantId $(Format-MegLiteral $tenantId) -CertificateThumbprint $(Format-MegLiteral $thumbprint) -NoWelcome"
         [void]$graphSb.AppendLine($connectLine)
         [void]$graphSb.AppendLine('')
         [void]$graphPreviewSb.AppendLine($connectLine)
@@ -2598,7 +2720,7 @@ function Build-CommandText {
                 # Module only accepts one user for this cmdlet - emit one command per user
                 $gNoUser = Get-GlobalFlags -Cmdlet $cmd -SkipCaps 'UserIds'
                 foreach ($u in $userList) {
-                    Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds `"$u`"$gNoUser$own"
+                    Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds $(Format-MegLiteral $u)$gNoUser$own"
                 }
             }
             else {
@@ -2626,9 +2748,9 @@ function Build-CommandText {
                 [void]$graphPreviewSb.AppendLine('')
             }
 
-            $startArg = if ($ualRange.IsExpr) { $ualRange.Start } else { "`"$($ualRange.Start)`"" }
+            $startArg = if ($ualRange.IsExpr) { $ualRange.Start } else { "$(Format-MegLiteral ($ualRange.Start))" }
             $ualLine  = "Get-UALGraph -SearchName SearchName-UAL-$($ualRange.Label) -StartDate $startArg"
-            if ($ualRange.End) { $ualLine += " -EndDate `"$($ualRange.End)`"" }
+            if ($ualRange.End) { $ualLine += " -EndDate $(Format-MegLiteral ($ualRange.End))" }
             $ualLine += $globalFlag + $ualFlags + $opsTail
             Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label "Get-UALGraph $($ualRange.Label)" -Line $ualLine
         }
@@ -2639,7 +2761,7 @@ function Build-CommandText {
     }
 
     if ($exoSelected.Count -gt 0) {
-        $exoConnect = "Connect-ExchangeOnline -CertificateThumbprint `"$thumbprint`" -AppId `"$appId`" -Organization `"$domain`""
+        $exoConnect = "Connect-ExchangeOnline -CertificateThumbprint $(Format-MegLiteral $thumbprint) -AppId $(Format-MegLiteral $appId) -Organization $(Format-MegLiteral $domain)"
         [void]$exoSb.AppendLine($exoConnect)
         [void]$exoSb.AppendLine('')
         [void]$exoPreviewSb.AppendLine($exoConnect)
@@ -2656,7 +2778,7 @@ function Build-CommandText {
                 # Module only accepts one user for this cmdlet - emit one command per user
                 $gNoUser = Get-GlobalFlags -Cmdlet $cmd -SkipCaps 'UserIds'
                 foreach ($u in $userList) {
-                    Add-WrappedCmdlet -Sb $exoSb -PreviewSb $exoPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds `"$u`"$gNoUser$own$dateTail"
+                    Add-WrappedCmdlet -Sb $exoSb -PreviewSb $exoPreviewSb -Label "$cmd ($u)" -Line "$cmd -UserIds $(Format-MegLiteral $u)$gNoUser$own$dateTail"
                 }
             }
             else {
@@ -2701,8 +2823,8 @@ function Wrap-WithStaging {
     $idx = $controls.cmbTenant.SelectedIndex
     if ($idx -lt 0) { return $Body }
     $tenantDir     = Join-Path $ConfigRoot $script:tenantConfigs[$idx].FolderName
-    $tenantDirLit  = $tenantDir.Replace("'", "''")
-    $outputRootLit = $controls.txtOutputDir.Text.Replace("'", "''")
+    $tenantDirLit  = Format-MegLiteral $tenantDir
+    $outputRootLit = Format-MegLiteral $controls.txtOutputDir.Text
     if (-not $RunStamp) { $RunStamp = Get-Date -Format 'yyyyMMdd_HHmmss' }
 
     $modules = if ($Phase -eq 'Graph') {
@@ -2724,9 +2846,9 @@ function Wrap-WithStaging {
     [void]$sb.AppendLine("foreach (`$m in $moduleList) {")
     [void]$sb.AppendLine("    try { Import-Module `$m -ErrorAction Stop } catch { Write-Host `"[ERROR] Could not import `$m : `$(`$_.Exception.Message)`" -ForegroundColor Red; throw }")
     [void]$sb.AppendLine("}")
-    [void]$sb.AppendLine("`$runStamp   = '$RunStamp'")
-    [void]$sb.AppendLine("`$tenantDir  = '$tenantDirLit'")
-    [void]$sb.AppendLine("`$outputRoot = '$outputRootLit'")
+    [void]$sb.AppendLine("`$runStamp   = $(Format-MegLiteral $RunStamp)")
+    [void]$sb.AppendLine("`$tenantDir  = $tenantDirLit")
+    [void]$sb.AppendLine("`$outputRoot = $outputRootLit")
     [void]$sb.AppendLine("`$stagingDir = Join-Path `$tenantDir ('_staging\' + `$runStamp + '_$Phase')")
     [void]$sb.AppendLine("`$finalDir   = Join-Path `$outputRoot (`$runStamp + '\$Phase')")
     [void]$sb.AppendLine("if (Test-Path -LiteralPath `$stagingDir -ErrorAction Stop) { throw `"Staging directory already exists: `$stagingDir`" }")
@@ -3363,14 +3485,14 @@ $controls.btnExecute.Add_Click({
         }
         $tempGraph = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                      "M365_GUI_Graph_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -Path $tempGraph -Value (Wrap-WithStaging -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
-        Start-Process $graphPsExe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempGraph) -ErrorAction Stop
+        Set-Content -LiteralPath $tempGraph -Value (Wrap-WithStaging -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Start-Process $graphPsExe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempGraph)) -ErrorAction Stop
     }
     if ($script:lastBuildResult.Exo) {
         $tempExo = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                    "M365_GUI_EXO_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -Path $tempExo -Value (Wrap-WithStaging -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
-        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempExo) -ErrorAction Stop
+        Set-Content -LiteralPath $tempExo -Value (Wrap-WithStaging -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempExo)) -ErrorAction Stop
     }
     } catch {
         $controls.txtErrors.Text = "Collection launch failed (a prior phase may already be running): $($_.Exception.Message)"
@@ -3380,9 +3502,9 @@ $controls.btnExecute.Add_Click({
 $controls.btnInstall.Add_Click({
     try {
         $tempScript = Join-Path $env:TEMP ("M365_App_Install_{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
-        Set-Content -Path $tempScript -Value $installerScriptText -Encoding UTF8 -ErrorAction Stop
+        Set-Content -LiteralPath $tempScript -Value $installerScriptText -Encoding UTF8 -ErrorAction Stop
 
-        $argList = @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempScript,
+        $argList = @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempScript),
                      '-ConfigRoot',('"{0}"' -f $ConfigRoot.TrimEnd('\')))
         if ($NewCert) { $argList += '-NewCert' }
 
@@ -3406,26 +3528,31 @@ $controls.btnUninstall.Add_Click({
         $controls.txtErrors.Text = 'Selected tenant is missing AppId / TenantId / CertificateThumbprint in its config.'
         return
     }
+    $parsedApp = [guid]::Empty
+    $parsedTenant = [guid]::Empty
+    if (-not [guid]::TryParse($t.AppId, [ref]$parsedApp) -or -not [guid]::TryParse($t.TenantId, [ref]$parsedTenant) -or $t.CertificateThumbprint -notmatch '\A[0-9A-Fa-f]{40}\z') {
+        $controls.txtErrors.Text = 'Selected tenant has invalid application ID, tenant ID or certificate thumbprint.'
+        return
+    }
     $tenantFolder = Join-Path $ConfigRoot $t.FolderName
     $domainLabel  = if ($t.PrimaryDomain) { $t.PrimaryDomain } else { $t.FolderName }
 
     $confirm = [System.Windows.MessageBox]::Show(
-        ("Uninstall the M365 App from tenant '{0}'?`r`n`r`nThis will:`r`n  - Delete the Azure AD application (AppId {1})`r`n  - Delete the local folder '{2}'`r`n`r`nThe service principal is left in place. This cannot be undone." -f $domainLabel, $t.AppId, $tenantFolder),
+        ("Uninstall the M365 App from tenant '{0}'?`r`n`r`nThis deletes the Azure AD application (AppId {1}).`r`nAll local configuration and evidence in '{2}' will be retained.`r`nCloud deletion cannot be undone." -f $domainLabel, $t.AppId, $tenantFolder),
         'Confirm Uninstall',
         [System.Windows.MessageBoxButton]::YesNo,
         [System.Windows.MessageBoxImage]::Warning)
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
-    $tenantFolderLit = $tenantFolder.Replace("'", "''")
-    $appIdLit        = $t.AppId.Replace("'", "''")
-    $tenantIdLit     = $t.TenantId.Replace("'", "''")
+    $appIdLit        = $parsedApp.ToString()
+    $tenantIdLit     = $parsedTenant.ToString()
     $thumbLit        = $t.CertificateThumbprint.Replace("'", "''")
-    $domainLit       = $domainLabel.Replace("'", "''")
+    $domainLit       = Format-MegLiteral "Uninstall M365 App - tenant $domainLabel"
 
     $uninstallScript = @"
 `$ErrorActionPreference = 'Continue'
 Write-Host '============================================================'
-Write-Host "Uninstall M365 App - tenant '$domainLit'"
+Write-Host $domainLit
 Write-Host '============================================================'
 
 try {
@@ -3442,6 +3569,8 @@ catch {
 Write-Host 'Connecting to Microsoft Graph (cert auth, app-only)...'
 try {
     Connect-MgGraph -ClientId '$appIdLit' -TenantId '$tenantIdLit' -CertificateThumbprint '$thumbLit' -NoWelcome -ErrorAction Stop
+    `$context = Get-MgContext -ErrorAction Stop
+    if (-not `$context -or `$context.TenantId -ne '$tenantIdLit' -or `$context.ClientId -ne '$appIdLit') { throw 'Authenticated tenant or application mismatch; uninstall aborted.' }
     Write-Host '  [OK] Connected as the application (no user sign-in).' -ForegroundColor Green
 }
 catch {
@@ -3485,28 +3614,14 @@ catch {
 try { Disconnect-MgGraph -ErrorAction Stop | Out-Null } catch { Write-Warning "Graph disconnect failed: `$(`$_.Exception.Message)" }
 
 Write-Host ''
-Write-Host "Removing local folder '$tenantFolderLit'..."
-try {
-    if (Test-Path -LiteralPath '$tenantFolderLit') {
-        Remove-Item -LiteralPath '$tenantFolderLit' -Recurse -Force -ErrorAction Stop
-        Write-Host '  [OK] Folder removed.' -ForegroundColor Green
-    } else {
-        Write-Host '  [INFO] Folder does not exist - nothing to remove.'
-    }
-}
-catch {
-    Write-Host "[ERROR] Folder removal failed: `$(`$_.Exception.Message)" -ForegroundColor Red
-}
-
-Write-Host ''
-Write-Host 'Done. Return to the GUI and click Refresh.'
+Write-Host 'Local configuration and evidence retained. Review the cloud operation result above.'
 Read-Host 'Press Enter to close'
 "@
 
     try {
         $tempScript = Join-Path $env:TEMP ("M365_App_Uninstall_{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
-        Set-Content -Path $tempScript -Value $uninstallScript -Encoding UTF8 -ErrorAction Stop
-        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempScript) -ErrorAction Stop
+        Set-Content -LiteralPath $tempScript -Value $uninstallScript -Encoding UTF8 -ErrorAction Stop
+        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',(Format-MegProcessPath $tempScript)) -ErrorAction Stop
         $controls.txtErrors.Text = ''
         Set-Status "Uninstall launched for '$domainLabel'. Click Refresh when it finishes."
     }
