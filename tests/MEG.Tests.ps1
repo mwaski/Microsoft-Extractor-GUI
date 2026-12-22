@@ -809,3 +809,42 @@ Describe 'Collection report helpers' {
         }
     }
 }
+
+Describe 'Branding and release documentation' {
+    It 'contains an embedded window icon and version display controls' {
+        $literal = $script:xamlAst.Right.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $false)
+        [xml]$layout = $literal.Value
+        $layout.SelectSingleNode("//*[local-name()='Window.Icon']") | Should -Not -BeNullOrEmpty
+        $layout.SelectSingleNode("//*[@Name='txtBrandVersion']") | Should -Not -BeNullOrEmpty
+        $layout.SelectSingleNode("//*[@Name='txtAboutVersion']") | Should -Not -BeNullOrEmpty
+        $layout.SelectSingleNode("//*[local-name()='TabItem' and @Header='About']") | Should -Not -BeNullOrEmpty
+    }
+    It 'uses the application version for generated collection report metadata' {
+        $script:ast.Extent.Text | Should -Match 'ToolVersion = ''\$script:MegVersion'''
+    }
+    It 'includes the operational guides and upstream attribution' {
+        $root = Split-Path $PSScriptRoot -Parent
+        foreach ($relative in 'README.md','CHANGELOG.md','docs/QUICK-START.md','docs/USER-GUIDE.md','docs/TROUBLESHOOTING.md','docs/RELEASE-READINESS.md') {
+            Test-Path -LiteralPath (Join-Path $root $relative) -PathType Leaf | Should -BeTrue
+        }
+        Get-Content -LiteralPath (Join-Path $root 'README.md') -Raw | Should -Match 'github.com/invictus-ir/Microsoft-Extractor-Suite'
+    }
+    It 'generates a multi-resolution ICO with valid PNG frame offsets' {
+        $root = Split-Path $PSScriptRoot -Parent
+        $icon = Join-Path $TestDrive 'meg-test.ico'
+        & (Join-Path $root 'tools/New-MegIcon.ps1') -Path $icon
+        $data = [IO.File]::ReadAllBytes($icon)
+        [BitConverter]::ToUInt16($data,0) | Should -Be 0
+        [BitConverter]::ToUInt16($data,2) | Should -Be 1
+        $count = [BitConverter]::ToUInt16($data,4)
+        $count | Should -Be 7
+        for ($i = 0; $i -lt $count; $i++) {
+            $entry = 6 + 16 * $i
+            $length = [BitConverter]::ToUInt32($data,$entry + 8)
+            $offset = [BitConverter]::ToUInt32($data,$entry + 12)
+            $offset | Should -BeGreaterOrEqual (6 + 16 * $count)
+            ($offset + $length) | Should -BeLessOrEqual $data.Length
+            [BitConverter]::ToString($data,[int]$offset,8) | Should -BeExactly '89-50-4E-47-0D-0A-1A-0A'
+        }
+    }
+}
