@@ -20,6 +20,34 @@ The GUI manages tenant configs under a `ConfigRoot` (default `C:\Microsoft_Extra
 
 The installer logic is embedded in the same script (single source of truth) and is launched in its own elevated PowerShell window when you click **Install / Setup Tenant**.
 
+## Windows downloads and releases
+
+For published builds, visit [GitHub Releases](https://github.com/mwaski/Microsoft-Extractor-GUI/releases). If no release has been published yet, use the artifact from a successful [GitHub Actions build](https://github.com/mwaski/Microsoft-Extractor-GUI/actions).
+
+Each release contains a versioned Windows x64 executable and a SHA256SUMS.txt file. The executable is a packaged Windows PowerShell application; PowerShell 7 and the collection modules are still required or recommended as described below. Builds are currently unsigned.
+
+Verify the executable before launching it. For example, from the directory containing both downloaded files:
+
+```powershell
+$expected, $file = (Get-Content .\SHA256SUMS.txt -Raw).Trim() -split '\s+', 2
+if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Checksum mismatch'
+}
+```
+
+### Maintainer release process
+
+The application version is defined once in the main PowerShell script as the MegVersion script variable. Update it using a pull request (major.minor.patch), confirm the build and checksum verification jobs pass, and test the executable on Windows before merging. Then create and push a matching tag on the tested main commit, for example:
+
+```bash
+git checkout main
+git pull --ff-only
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The existing build workflow compiles the tagged version, checks the Windows file version, verifies the downloaded checksum, and publishes the executable and checksum with generated release notes. A mismatched tag fails the build. Pull requests and ordinary main pushes never publish releases. GitHub Actions artifacts are temporary; published release assets remain available until removed. The example version is the initial proposed application version, not the embedded installer version.
+
 ## Requirements
 
 - **Windows** with PowerShell.
