@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$NewCert,
     [switch]$Help,
     [switch]$ShowConsole,
