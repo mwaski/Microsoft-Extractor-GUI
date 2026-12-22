@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition','Protect-MegReportText','Get-MegReportOutput','Write-MegCollectionReport'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -245,6 +245,12 @@ Describe 'Generated collection lifecycle' {
         $generated = Format-StagedCommand -Body $sb.ToString() -Phase Exo -RunStamp $stamp
         { & ([scriptblock]::Create($generated)) } | Should -Throw '*Collection phase incomplete*'
         $script:m365Failures | Should -Contain 'failed command'
+        $report = Get-Content -LiteralPath (Join-Path $output "$stamp\Exo\Collection_Summary.json") -Raw | ConvertFrom-Json
+        $report.Status | Should -Be 'IncompleteOrErrors'
+        $report.Commands.Count | Should -Be 2
+        $report.Commands[0].Status | Should -Be 'Failed'
+        $report.Commands[1].Status | Should -Be 'CompletedWithoutReportedError'
+        $report.Output.FileCount | Should -Be 1
         (Get-Content -LiteralPath (Join-Path $output "$stamp\Exo\evidence.txt")) | Should -BeExactly 'collected'
     }
 }
@@ -745,6 +751,60 @@ Describe 'Pre-collection health checks' {
         $literal = $script:xamlAst.Right.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $false)
         [xml]$layout = $literal.Value
         foreach ($name in 'btnHealthCheck','cbHealthCloud','gridHealthResults','txtHealthSummary') {
+            $layout.SelectSingleNode("//*[@Name='$name']") | Should -Not -BeNullOrEmpty
+        }
+    }
+}
+
+Describe 'Collection report helpers' {
+    It 'redacts credential-like diagnostic strings and flattens line breaks' {
+        foreach ($secret in 'Authorization: Bearer synthetic', 'client_secret=synthetic', '-----BEGIN PRIVATE KEY-----') {
+            Protect-MegReportText $secret | Should -BeExactly '[REDACTED]'
+        }
+        Protect-MegReportText "first`nsecond" | Should -BeExactly 'first second'
+    }
+    It 'counts nested output files and bytes without modifying them' {
+        $dir = Join-Path $TestDrive 'report-output'
+        $nested = Join-Path $dir 'nested'
+        New-Item -ItemType Directory -Path $nested -Force | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $dir 'a.bin'), [byte[]]@(1,2,3))
+        [IO.File]::WriteAllBytes((Join-Path $nested 'b.bin'), [byte[]]@(4,5))
+        $result = Get-MegReportOutput -Path $dir
+        $result.FileCount | Should -Be 2
+        $result.Bytes | Should -Be 5
+        $result.EnumerationComplete | Should -BeTrue
+        [IO.File]::ReadAllBytes((Join-Path $dir 'a.bin')).Length | Should -Be 3
+    }
+    It 'marks inaccessible or missing output enumeration incomplete' {
+        (Get-MegReportOutput -Path (Join-Path $TestDrive 'missing-report-output')).EnumerationComplete | Should -BeFalse
+    }
+    It 'writes valid JSON and escaped standalone HTML' {
+        $dir = Join-Path $TestDrive 'report-html'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $payload = [ordered]@{ CaseReference = '<script>alert(1)</script>'; Status = 'IncompleteOrErrors'; Completeness = 'Not independently verified' }
+        Write-MegCollectionReport -Path $dir -Report $payload
+        $json = Get-Content -LiteralPath (Join-Path $dir 'Collection_Summary.json') -Raw | ConvertFrom-Json
+        $json.CaseReference | Should -BeExactly $payload.CaseReference
+        $html = Get-Content -LiteralPath (Join-Path $dir 'Collection_Summary.html') -Raw
+        $html | Should -Not -Match '<script>'
+        $html | Should -Not -Match '(?i)<script\b'
+        $pre = [regex]::Match($html, '(?s)<pre>(.*?)</pre>')
+        $pre.Success | Should -BeTrue
+        $decoded = [System.Net.WebUtility]::HtmlDecode($pre.Groups[1].Value) | ConvertFrom-Json
+        $decoded.CaseReference | Should -BeExactly $payload.CaseReference
+    }
+    It 'refuses to overwrite existing report files' {
+        $dir = Join-Path $TestDrive 'report-collision'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $file = Join-Path $dir 'Collection_Summary.json'
+        Set-Content -LiteralPath $file -Value 'original'
+        { Write-MegCollectionReport -Path $dir -Report @{ Status = 'new' } } | Should -Throw
+        Get-Content -LiteralPath $file | Should -BeExactly 'original'
+    }
+    It 'contains optional investigation metadata controls' {
+        $literal = $script:xamlAst.Right.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $false)
+        [xml]$layout = $literal.Value
+        foreach ($name in 'txtReportCase','txtReportExaminer') {
             $layout.SelectSingleNode("//*[@Name='$name']") | Should -Not -BeNullOrEmpty
         }
     }
