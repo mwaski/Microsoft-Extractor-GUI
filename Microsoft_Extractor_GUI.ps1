@@ -2003,23 +2003,6 @@ Add-Type -AssemblyName WindowsBase
                 </ScrollViewer>
             </TabItem>
 
-            <TabItem Header="About">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="16" MaxWidth="760" HorizontalAlignment="Left">
-                        <TextBlock Text="M.E.G. - Microsoft Extractor GUI" FontSize="22" FontWeight="SemiBold"/>
-                        <TextBlock Name="txtAboutVersion" Margin="0,4,0,12" Foreground="#287CA5"/>
-                        <TextBlock Text="Windows front-end for Microsoft 365 incident response and forensic collection." TextWrapping="Wrap"/>
-                        <TextBlock Text="Project and developer" FontWeight="SemiBold" Margin="0,16,0,4"/>
-                        <TextBlock Text="Michael Waski (mwaski) - independent project." TextWrapping="Wrap"/>
-                        <TextBlock Text="https://github.com/mwaski/Microsoft-Extractor-GUI" TextWrapping="Wrap"/>
-                        <TextBlock Text="Collection engine" FontWeight="SemiBold" Margin="0,16,0,4"/>
-                        <TextBlock Text="Microsoft-Extractor-Suite by Invictus-IR and its contributors. M.E.G. is an independent front-end, not an official Microsoft or Invictus-IR product." TextWrapping="Wrap"/>
-                        <TextBlock Text="https://github.com/invictus-ir/Microsoft-Extractor-Suite" TextWrapping="Wrap"/>
-                        <TextBlock Text="Important limitations" FontWeight="SemiBold" Margin="0,16,0,4"/>
-                        <TextBlock Text="Automated checks do not establish live tenant compatibility, evidence completeness or source integrity. Review permissions and organizational authorization before setup. Builds are unsigned; verify the published software checksum." TextWrapping="Wrap"/>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
             <TabItem Header="Collection Report">
                 <StackPanel Margin="12">
                     <TextBlock Text="Optional investigation metadata" FontSize="16" FontWeight="SemiBold"/>
@@ -2096,6 +2079,23 @@ Add-Type -AssemblyName WindowsBase
                         </GroupBox>
                     </DockPanel>
                 </Grid>
+            </TabItem>
+            <TabItem Header="About">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="16" MaxWidth="760" HorizontalAlignment="Left">
+                        <TextBlock Text="M.E.G. - Microsoft Extractor GUI" FontSize="22" FontWeight="SemiBold"/>
+                        <TextBlock Name="txtAboutVersion" Margin="0,4,0,12" Foreground="#287CA5"/>
+                        <TextBlock Text="Windows front-end for Microsoft 365 incident response and forensic collection." TextWrapping="Wrap"/>
+                        <TextBlock Text="Project and developer" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                        <TextBlock Text="Michael Waski (mwaski) - independent project." TextWrapping="Wrap"/>
+                        <TextBlock Text="https://github.com/mwaski/Microsoft-Extractor-GUI" TextWrapping="Wrap"/>
+                        <TextBlock Text="Collection engine" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                        <TextBlock Text="Microsoft-Extractor-Suite by Invictus-IR and its contributors. M.E.G. is an independent front-end, not an official Microsoft or Invictus-IR product." TextWrapping="Wrap"/>
+                        <TextBlock Text="https://github.com/invictus-ir/Microsoft-Extractor-Suite" TextWrapping="Wrap"/>
+                        <TextBlock Text="Important limitations" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                        <TextBlock Text="Automated checks do not establish live tenant compatibility, evidence completeness or source integrity. Review permissions and organizational authorization before setup. Builds are unsigned; verify the published software checksum." TextWrapping="Wrap"/>
+                    </StackPanel>
+                </ScrollViewer>
             </TabItem>
         </TabControl>
 
