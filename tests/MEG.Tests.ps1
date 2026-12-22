@@ -787,7 +787,11 @@ Describe 'Collection report helpers' {
         $json.CaseReference | Should -BeExactly $payload.CaseReference
         $html = Get-Content -LiteralPath (Join-Path $dir 'Collection_Summary.html') -Raw
         $html | Should -Not -Match '<script>'
-        $html | Should -Match '&lt;script&gt;'
+        $html | Should -Not -Match '(?i)<script\b'
+        $pre = [regex]::Match($html, '(?s)<pre>(.*?)</pre>')
+        $pre.Success | Should -BeTrue
+        $decoded = [System.Net.WebUtility]::HtmlDecode($pre.Groups[1].Value) | ConvertFrom-Json
+        $decoded.CaseReference | Should -BeExactly $payload.CaseReference
     }
     It 'refuses to overwrite existing report files' {
         $dir = Join-Path $TestDrive 'report-collision'
