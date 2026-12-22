@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.1.6'
+$script:MegVersion = '0.1.7'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.1.6"
+$ScriptVersion = "0.1.7"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -1422,7 +1422,35 @@ Add-Type -AssemblyName WindowsBase
         Width="1120"
         MinHeight="640"
         MinWidth="900"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI" FontSize="12" Background="#F3F6FA" Foreground="#20364C">
+    <Window.Icon>
+        <DrawingImage>
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#142C46" Geometry="M0,0 H64 V64 H0 Z"/>
+                    <GeometryDrawing Brush="#64C8E8" Geometry="M32,5 L56,15 V32 C56,46 44,55 32,60 C20,55 8,46 8,32 V15 Z"/>
+                    <GeometryDrawing Brush="#142C46" Geometry="M32,9 L52,17 V32 C52,44 42,51 32,56 C22,51 12,44 12,32 V17 Z"/>
+                    <GeometryDrawing Brush="#E2EFFF" Geometry="M19,20 H29 V30 H19 Z M34,20 H44 V30 H34 Z M19,35 H29 V45 H19 Z"/>
+                    <GeometryDrawing Brush="#64C8E8" Geometry="M39,32 A9,9 0 1 1 38.99,32 Z M44,46 L47,43 L55,51 L52,54 Z"/>
+                    <GeometryDrawing Brush="#142C46" Geometry="M39,36 A5,5 0 1 1 38.99,36 Z"/>
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+    </Window.Icon>
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="MinHeight" Value="28"/>
+        </Style>
+        <Style TargetType="GroupBox">
+            <Setter Property="Padding" Value="4"/>
+            <Setter Property="BorderBrush" Value="#B8C6D6"/>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Padding" Value="9,6"/>
+        </Style>
+    </Window.Resources>
 
     <Grid Margin="10">
         <Grid.RowDefinitions>
@@ -1435,10 +1463,18 @@ Add-Type -AssemblyName WindowsBase
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock Text="M.E.G. - Microsoft Extractor GUI"
-                   FontSize="18"
-                   FontWeight="SemiBold"
-                   Margin="0,0,0,10"/>
+        <Border Background="#142C46" CornerRadius="6" Padding="12,9" Margin="0,0,0,10">
+            <DockPanel>
+                <TextBlock Name="txtBrandVersion" DockPanel.Dock="Right" Foreground="#C7E9F5" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal">
+                    <Image Source="{Binding Icon, RelativeSource={RelativeSource AncestorType=Window}}" Width="36" Height="36" Margin="0,0,12,0"/>
+                    <StackPanel>
+                        <TextBlock Text="M.E.G.  |  Microsoft Extractor GUI" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+                        <TextBlock Text="Microsoft 365 forensic collection" Foreground="#C7E9F5"/>
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </Border>
 
         <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
@@ -1967,6 +2003,23 @@ Add-Type -AssemblyName WindowsBase
                 </ScrollViewer>
             </TabItem>
 
+            <TabItem Header="About">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="16" MaxWidth="760" HorizontalAlignment="Left">
+                        <TextBlock Text="M.E.G. - Microsoft Extractor GUI" FontSize="22" FontWeight="SemiBold"/>
+                        <TextBlock Name="txtAboutVersion" Margin="0,4,0,12" Foreground="#287CA5"/>
+                        <TextBlock Text="Windows front-end for Microsoft 365 incident response and forensic collection." TextWrapping="Wrap"/>
+                        <TextBlock Text="Project and developer" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                        <TextBlock Text="Michael Waski (mwaski) - independent project." TextWrapping="Wrap"/>
+                        <TextBlock Text="https://github.com/mwaski/Microsoft-Extractor-GUI" TextWrapping="Wrap"/>
+                        <TextBlock Text="Collection engine" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                        <TextBlock Text="Microsoft-Extractor-Suite by Invictus-IR and its contributors. M.E.G. is an independent front-end, not an official Microsoft or Invictus-IR product." TextWrapping="Wrap"/>
+                        <TextBlock Text="https://github.com/invictus-ir/Microsoft-Extractor-Suite" TextWrapping="Wrap"/>
+                        <TextBlock Text="Important limitations" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                        <TextBlock Text="Automated checks do not establish live tenant compatibility, evidence completeness or source integrity. Review permissions and organizational authorization before setup. Builds are unsigned; verify the published software checksum." TextWrapping="Wrap"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
             <TabItem Header="Collection Report">
                 <StackPanel Margin="12">
                     <TextBlock Text="Optional investigation metadata" FontSize="16" FontWeight="SemiBold"/>
@@ -2069,6 +2122,8 @@ $reader = New-Object System.Xml.XmlNodeReader $xaml
 try {
     $window = [Windows.Markup.XamlReader]::Load($reader)
     $window.Title = "M.E.G. - Microsoft Extractor GUI v$script:MegVersion"
+    $window.FindName('txtBrandVersion').Text = "v$script:MegVersion"
+    $window.FindName('txtAboutVersion').Text = "Version $script:MegVersion"
 }
 catch {
     Write-Host "Failed to load XAML: $($_.Exception.Message)" -ForegroundColor Red
@@ -3131,7 +3186,7 @@ function Format-StagedCommand {
     [void]$sb.AppendLine("        if (-not `$megOutput.EnumerationComplete) { `$script:m365Failures += 'Output enumeration incomplete' }")
     [void]$sb.AppendLine("        if (`$script:megCommandResults.Count -lt $plannedCount) { `$script:m365Failures += 'Not all planned commands attempted' }")
     [void]$sb.AppendLine("        `$megEnd = [datetime]::UtcNow")
-    [void]$sb.AppendLine("        `$megReport = [ordered]@{ SchemaVersion = 1; ToolVersion = '0.1.6'; CollectionId = `$runStamp; Phase = '$Phase'; CaseReference = $(Format-MegLiteral (Protect-MegReportText $CaseReference)); Examiner = $(Format-MegLiteral (Protect-MegReportText $Examiner)); ConfiguredTenantId = $(Format-MegLiteral ([string]$controls.txtTenantId.Text)); ConfiguredAppId = $(Format-MegLiteral ([string]$controls.txtAppId.Text)); StartedUtc = `$megPhaseStart.ToString('o'); EndedUtc = `$megEnd.ToString('o'); DurationSeconds = [math]::Round((`$megEnd - `$megPhaseStart).TotalSeconds,3); Runtime = `$PSVersionTable.PSVersion.ToString(); Modules = @(Get-Module | ForEach-Object { [pscustomobject]@{ Name = `$_.Name; Version = `$_.Version.ToString() } }); PlannedCommandCount = $plannedCount; NotAttemptedCount = [math]::Max(0, $plannedCount - `$script:megCommandResults.Count); Commands = @(`$script:megCommandResults); Failures = @(`$script:m365Failures | ForEach-Object { Protect-MegReportText `$_ }); Output = `$megOutput; StagingRemains = (Test-Path -LiteralPath `$stagingDir); Status = if (`$script:m365Failures.Count -or -not `$megOutput.EnumerationComplete -or `$script:megCommandResults.Count -lt $plannedCount) { 'IncompleteOrErrors' } else { 'NoReportedErrors' }; Completeness = 'Not independently verified'; Integrity = 'Not assessed' }")
+    [void]$sb.AppendLine("        `$megReport = [ordered]@{ SchemaVersion = 1; ToolVersion = '$script:MegVersion'; CollectionId = `$runStamp; Phase = '$Phase'; CaseReference = $(Format-MegLiteral (Protect-MegReportText $CaseReference)); Examiner = $(Format-MegLiteral (Protect-MegReportText $Examiner)); ConfiguredTenantId = $(Format-MegLiteral ([string]$controls.txtTenantId.Text)); ConfiguredAppId = $(Format-MegLiteral ([string]$controls.txtAppId.Text)); StartedUtc = `$megPhaseStart.ToString('o'); EndedUtc = `$megEnd.ToString('o'); DurationSeconds = [math]::Round((`$megEnd - `$megPhaseStart).TotalSeconds,3); Runtime = `$PSVersionTable.PSVersion.ToString(); Modules = @(Get-Module | ForEach-Object { [pscustomobject]@{ Name = `$_.Name; Version = `$_.Version.ToString() } }); PlannedCommandCount = $plannedCount; NotAttemptedCount = [math]::Max(0, $plannedCount - `$script:megCommandResults.Count); Commands = @(`$script:megCommandResults); Failures = @(`$script:m365Failures | ForEach-Object { Protect-MegReportText `$_ }); Output = `$megOutput; StagingRemains = (Test-Path -LiteralPath `$stagingDir); Status = if (`$script:m365Failures.Count -or -not `$megOutput.EnumerationComplete -or `$script:megCommandResults.Count -lt $plannedCount) { 'IncompleteOrErrors' } else { 'NoReportedErrors' }; Completeness = 'Not independently verified'; Integrity = 'Not assessed' }")
     [void]$sb.AppendLine("        Write-MegCollectionReport -Path `$finalDir -Report `$megReport")
     [void]$sb.AppendLine("    } catch {")
     [void]$sb.AppendLine("        `$script:m365Failures += 'Collection report generation failed'")
