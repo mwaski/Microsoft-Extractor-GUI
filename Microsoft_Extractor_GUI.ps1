@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.1.1'
+$script:MegVersion = '0.1.2'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -56,7 +56,7 @@ if (-not $ShowConsole) {
             [void][Win32.ConsoleUtil]::ShowWindow($consoleWindow, 0)   # 0 = SW_HIDE
         }
     }
-    catch { }
+    catch { Write-Warning "Could not hide console: $($_.Exception.Message)" }
 }
 
 # ----------------------------------------
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.1.1"
+$ScriptVersion = "0.1.2"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -191,12 +191,12 @@ Function Write-Log {
             try {
                 $errorLogDir = Split-Path $errorLogPath -Parent
                 if (-not (Test-Path $errorLogDir)) {
-                    New-Item -ItemType Directory -Path $errorLogDir -Force | Out-Null
+                    New-Item -ItemType Directory -Path $errorLogDir -Force -ErrorAction Stop | Out-Null
                 }
                 if (-not (Test-Path $errorLogPath)) {
-                    New-Item -ItemType File -Path $errorLogPath -Force | Out-Null
+                    New-Item -ItemType File -Path $errorLogPath -Force -ErrorAction Stop | Out-Null
                 }
-                Add-Content -Path $errorLogPath -Value $logEntry
+                Add-Content -LiteralPath $errorLogPath -Value $logEntry -Encoding UTF8 -ErrorAction Stop
             }
             catch {
                 Write-Host "[WARNING] Could not write to error log file: $($_.Exception.Message)" -ForegroundColor Yellow
@@ -208,12 +208,12 @@ Function Write-Log {
             try {
                 $logDir = Split-Path $logFilePath -Parent
                 if (-not (Test-Path $logDir)) {
-                    New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+                    New-Item -ItemType Directory -Path $logDir -Force -ErrorAction Stop | Out-Null
                 }
                 if (-not (Test-Path $logFilePath)) {
-                    New-Item -ItemType File -Path $logFilePath -Force | Out-Null
+                    New-Item -ItemType File -Path $logFilePath -Force -ErrorAction Stop | Out-Null
                 }
-                Add-Content -Path $logFilePath -Value $logEntry
+                Add-Content -LiteralPath $logFilePath -Value $logEntry -Encoding UTF8 -ErrorAction Stop
             }
             catch {
                 Write-Host "[WARNING] Could not write to log file: $($_.Exception.Message)" -ForegroundColor Yellow
@@ -526,7 +526,7 @@ Function Grant-AdminConsent {
                 $failed++
                 $errCode = ''
                 if ($detail) {
-                    try { $errCode = ($detail | ConvertFrom-Json).error.code } catch { }
+                    try { $errCode = ($detail | ConvertFrom-Json -ErrorAction Stop).error.code } catch { Write-Log "Graph error detail was not valid JSON; retaining original error message." -Level "WARNING" }
                 }
                 $codeSuffix = if ($errCode) { " [$errCode]" } else { '' }
                 Write-Log "Failed to grant $($target.ResourceLabel) appRole $($target.AppRoleId)$codeSuffix : $msg" -Level "WARNING"
@@ -623,7 +623,7 @@ Function New-M365Application {
 try {
     Write-Log "Searching for existing application using Graph API..."
     $filter = "`$filter=displayName eq '$appName'"
-    $existingApps = Invoke-MgGraphRequest -Method GET -Uri "$GraphEndpoint/v1.0/applications?$filter"
+    $existingApps = Invoke-MgGraphRequest -Method GET -Uri "$GraphEndpoint/v1.0/applications?$filter" -ErrorAction Stop
 
     if ($existingApps.value -and $existingApps.value.Count -gt 0) {
         $appDetails = $existingApps.value[0]
@@ -638,9 +638,8 @@ try {
 }
 catch {
     Write-Log "Failed to search for existing applications: $($_.Exception.Message)" -Level "ERROR"
-    Write-Log "Proceeding with application creation..." -Level "INFO"
-    $appCreatedInThisSession = $true
-    $appDetails = New-M365Application
+    Write-Log "Application discovery failed; refusing to create a potentially duplicate application." -Level "ERROR"
+    throw
 }
 
 $ApplicationId = $appDetails.appId
@@ -1053,8 +1052,14 @@ $configContent = @{
 }
 
 $configJson = $configContent | ConvertTo-Json -Depth 3
-Set-Content -Path $configFilePath -Value $configJson -Encoding UTF8
-Write-Log "Configuration saved to $configFilePath"
+try {
+    Set-Content -LiteralPath $configFilePath -Value $configJson -Encoding UTF8 -ErrorAction Stop
+    Write-Log "Configuration saved to $configFilePath"
+}
+catch {
+    Write-Log "Configuration save failed: $($_.Exception.Message)" -Level "ERROR"
+    throw
+}
 
 # ----------------------------------------
 # Admin consent / API permissions flags
@@ -1207,7 +1212,7 @@ if ($appCreatedInThisSession) {
                         }
                         catch {
                             Write-Log "Failed to verify role assignment: $($_.Exception.Message)" -Level "WARNING"
-                            Write-Log "Assuming role is assigned and continuing with script execution..." -Level "INFO"
+                            Write-Log "Exchange role assignment remains unverified; manual verification required." -Level "WARNING"
                         }
                     }
                     else {
@@ -1236,7 +1241,7 @@ if (-not (Test-Path -Path $configFilePath)) {
 }
 
 try {
-    $configContent = Get-Content -Path $configFilePath -Raw | ConvertFrom-Json
+    $configContent = Get-Content -LiteralPath $configFilePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
 }
 catch {
     Write-Log "Error: Failed to load or parse configuration file. Ensure it's valid JSON. Error: $($_.Exception.Message)" -Level "ERROR"
@@ -2709,15 +2714,15 @@ function Wrap-WithStaging {
 
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine("`$Host.UI.RawUI.WindowTitle = 'M365 GUI - $Phase'")
-    [void]$sb.AppendLine("`$ErrorActionPreference = 'Continue'")
-    [void]$sb.AppendLine("try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction Stop } catch { }")
+    [void]$sb.AppendLine("`$ErrorActionPreference = 'Stop'")
+    [void]$sb.AppendLine("try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction Stop } catch { Write-Warning `"Execution policy change failed: `$(`$_.Exception.Message)`" }")
     [void]$sb.AppendLine("if (`$PSVersionTable.PSEdition -eq 'Core') {")
     [void]$sb.AppendLine("    # Make Windows PowerShell CurrentUser modules visible when running under pwsh")
     [void]$sb.AppendLine("    `$winPsUserModules = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'")
     [void]$sb.AppendLine("    if ((Test-Path `$winPsUserModules) -and `$env:PSModulePath -notlike `"*`$winPsUserModules*`") { `$env:PSModulePath += ';' + `$winPsUserModules }")
     [void]$sb.AppendLine("}")
     [void]$sb.AppendLine("foreach (`$m in $moduleList) {")
-    [void]$sb.AppendLine("    try { Import-Module `$m -ErrorAction Stop } catch { Write-Host `"[WARN] Could not import `$m : `$(`$_.Exception.Message)`" -ForegroundColor Yellow }")
+    [void]$sb.AppendLine("    try { Import-Module `$m -ErrorAction Stop } catch { Write-Host `"[ERROR] Could not import `$m : `$(`$_.Exception.Message)`" -ForegroundColor Red; throw }")
     [void]$sb.AppendLine("}")
     [void]$sb.AppendLine("`$runStamp   = '$RunStamp'")
     [void]$sb.AppendLine("`$tenantDir  = '$tenantDirLit'")
@@ -2730,21 +2735,26 @@ function Wrap-WithStaging {
     [void]$sb.AppendLine("`$script:m365Failures = @()")
     [void]$sb.AppendLine("try {")
     [void]$sb.Append($Body)
+    [void]$sb.AppendLine("} catch {")
+    [void]$sb.AppendLine("    `$script:m365Failures += 'Phase initialization or cleanup'")
+    [void]$sb.AppendLine("    Write-Host `"[ERROR] Phase failed: `$(`$_.Exception.Message)`" -ForegroundColor Red")
+    [void]$sb.AppendLine("    throw")
     [void]$sb.AppendLine("} finally {")
     [void]$sb.AppendLine("    Set-Location `$tenantDir")
-    [void]$sb.AppendLine("    Get-ChildItem -Path `$stagingDir -Force | Move-Item -Destination `$finalDir -Force -ErrorAction Continue")
-    [void]$sb.AppendLine("    if (Get-ChildItem -Path `$stagingDir -Recurse -Force -ErrorAction SilentlyContinue) {")
+    [void]$sb.AppendLine("    Get-ChildItem -LiteralPath `$stagingDir -Force -ErrorAction Stop | Move-Item -Destination `$finalDir -ErrorAction Stop")
+    [void]$sb.AppendLine("    if (Get-ChildItem -LiteralPath `$stagingDir -Recurse -Force -ErrorAction Stop) {")
     [void]$sb.AppendLine("        Write-Host `"[WARN] Some files could not be moved and remain in: `$stagingDir`" -ForegroundColor Yellow")
+    [void]$sb.AppendLine("        `$script:m365Failures += 'Evidence transfer incomplete'")
     [void]$sb.AppendLine("    } else {")
-    [void]$sb.AppendLine("        Remove-Item -Path `$stagingDir -Recurse -Force -ErrorAction SilentlyContinue")
+    [void]$sb.AppendLine("        Remove-Item -LiteralPath `$stagingDir -Force -ErrorAction Stop")
     [void]$sb.AppendLine("    }")
-    [void]$sb.AppendLine("    Write-Host `"$Phase logs moved to: `$finalDir`" -ForegroundColor Green")
+    [void]$sb.AppendLine("    Write-Host `"$Phase output destination: `$finalDir`"")
     [void]$sb.AppendLine("    if (`$script:m365Failures.Count -gt 0) {")
     [void]$sb.AppendLine("        Write-Host ''")
     [void]$sb.AppendLine("        Write-Host `"[SUMMARY] `$(`$script:m365Failures.Count) cmdlet(s) failed in $Phase phase:`" -ForegroundColor Yellow")
     [void]$sb.AppendLine("        `$script:m365Failures | ForEach-Object { Write-Host `"  - `$_`" -ForegroundColor Yellow }")
     [void]$sb.AppendLine("    } else {")
-    [void]$sb.AppendLine("        Write-Host `"[SUMMARY] All $Phase cmdlets completed without terminating errors.`" -ForegroundColor Green")
+    [void]$sb.AppendLine("        Write-Host `"[SUMMARY] All $Phase cmdlets completed without reported errors; validate collection completeness separately.`" -ForegroundColor Green")
     [void]$sb.AppendLine("    }")
     [void]$sb.AppendLine("}")
     $sb.ToString()
@@ -3332,6 +3342,7 @@ $controls.btnExecute.Add_Click({
 
     $runStamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 
+    try {
     if ($script:lastBuildResult.Graph) {
         # Get-UALGraph 400s under Windows PowerShell 5.1: ConvertTo-Json serializes the
         # query dates as "\/Date(ms)\/" which the Graph API rejects. PS7 emits ISO 8601,
@@ -3342,27 +3353,30 @@ $controls.btnExecute.Add_Click({
         }
         $tempGraph = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                      "M365_GUI_Graph_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -Path $tempGraph -Value (Wrap-WithStaging -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8
-        Start-Process $graphPsExe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempGraph)
+        Set-Content -Path $tempGraph -Value (Wrap-WithStaging -Body $script:lastBuildResult.Graph -Phase 'Graph' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Start-Process $graphPsExe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempGraph) -ErrorAction Stop
     }
     if ($script:lastBuildResult.Exo) {
         $tempExo = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(),
                    "M365_GUI_EXO_$([guid]::NewGuid().ToString('N')).ps1")
-        Set-Content -Path $tempExo -Value (Wrap-WithStaging -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8
-        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempExo)
+        Set-Content -Path $tempExo -Value (Wrap-WithStaging -Body $script:lastBuildResult.Exo -Phase 'Exo' -RunStamp $runStamp) -Encoding UTF8 -ErrorAction Stop
+        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempExo) -ErrorAction Stop
+    }
+    } catch {
+        $controls.txtErrors.Text = "Collection launch failed (a prior phase may already be running): $($_.Exception.Message)"
     }
 })
 
 $controls.btnInstall.Add_Click({
     try {
         $tempScript = Join-Path $env:TEMP ("M365_App_Install_{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
-        Set-Content -Path $tempScript -Value $installerScriptText -Encoding UTF8
+        Set-Content -Path $tempScript -Value $installerScriptText -Encoding UTF8 -ErrorAction Stop
 
         $argList = @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempScript,
                      '-ConfigRoot',('"{0}"' -f $ConfigRoot.TrimEnd('\')))
         if ($NewCert) { $argList += '-NewCert' }
 
-        Start-Process powershell.exe -ArgumentList $argList
+        Start-Process powershell.exe -ArgumentList $argList -ErrorAction Stop
         $controls.txtErrors.Text = ''
         Set-Status 'Installer launched in a new PowerShell window. Click Refresh when it finishes.'
     }
@@ -3458,7 +3472,7 @@ catch {
     Write-Host "[ERROR] Application lookup failed: `$(`$_.Exception.Message)" -ForegroundColor Red
 }
 
-try { Disconnect-MgGraph | Out-Null } catch { }
+try { Disconnect-MgGraph -ErrorAction Stop | Out-Null } catch { Write-Warning "Graph disconnect failed: `$(`$_.Exception.Message)" }
 
 Write-Host ''
 Write-Host "Removing local folder '$tenantFolderLit'..."
@@ -3481,8 +3495,8 @@ Read-Host 'Press Enter to close'
 
     try {
         $tempScript = Join-Path $env:TEMP ("M365_App_Uninstall_{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
-        Set-Content -Path $tempScript -Value $uninstallScript -Encoding UTF8
-        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempScript)
+        Set-Content -Path $tempScript -Value $uninstallScript -Encoding UTF8 -ErrorAction Stop
+        Start-Process powershell.exe -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File',$tempScript) -ErrorAction Stop
         $controls.txtErrors.Text = ''
         Set-Status "Uninstall launched for '$domainLabel'. Click Refresh when it finishes."
     }
@@ -3539,7 +3553,7 @@ $controls.btnTestUal.Add_Click({
             # cmdlet call (Get-AdminAuditLogConfig) cannot hang on it.
             $ProgressPreference = 'SilentlyContinue'
 
-            try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction Stop } catch { }
+            try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force -ErrorAction Stop } catch { $Sync.Log += "Execution policy change failed: $($_.Exception.Message)`r`n" }
 
             try {
                 $Sync.Status = 'Importing ExchangeOnlineManagement...'
@@ -3582,7 +3596,7 @@ $controls.btnTestUal.Add_Click({
             finally {
                 if ($connected) {
                     $Sync.Status = 'Disconnecting...'
-                    try { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+                    try { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction Stop } catch { $Sync.Log += "Exchange disconnect failed: $($_.Exception.Message)`r`n" }
                 }
                 $Sync.Done = $true
             }
@@ -3593,6 +3607,7 @@ $controls.btnTestUal.Add_Click({
         } `
         -OnComplete {
             param($Sync)
+            if ($Sync.Log) { $controls.txtWarnings.Text = $Sync.Log }
             if ($Sync.Error) {
                 $controls.txtErrors.Text = $Sync.Error
                 Set-Status ''
@@ -3659,8 +3674,8 @@ $controls.cbUalAll.Add_Unchecked({ Update-UalRangeFieldStates })
 $window.Add_Closing({
     if ($script:AsyncJob) {
         $script:AsyncTimer.Stop()
-        try { $script:AsyncJob.PowerShell.Stop() } catch { }
-        try { $script:AsyncJob.Runspace.Close() } catch { }
+        try { $script:AsyncJob.PowerShell.Stop() } catch { Write-Warning "Background task stop failed: $($_.Exception.Message)" }
+        try { $script:AsyncJob.Runspace.Close() } catch { Write-Warning "Background runspace close failed: $($_.Exception.Message)" }
         $script:AsyncJob = $null
     }
 })
