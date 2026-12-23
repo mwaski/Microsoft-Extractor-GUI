@@ -4,13 +4,13 @@ A successful CI build is necessary but not sufficient. Record reviewer, exact co
 
 - [ ] PR review: intended diff, permission declarations/grant logic unchanged unless separately authorized, both version declarations synchronized, report version consistent.
 - [ ] Offline Pester suite passes; analyzer errors zero; compare warnings and review exceptions.
-- [ ] Independently inspect downloaded quality XML/JSON; calculate software archive and executable SHA-256, compare manifest; inspect PE x64/version/icon resources.
+- [ ] Independently inspect downloaded quality XML/JSON; calculate software archive and all three payload SHA-256 hashes, compare manifest; inspect PE x64/version/icon resources.
 - [ ] Windows GUI smoke test at normal and increased DPI; check all tabs, icon, About/version, command preview, optional metadata, console behavior and keyboard navigation.
 - [ ] Authorized commercial test tenant: install/configure, exact tenant confirmation, certificate authentication and permission read-back, Graph and Exchange health checks, disconnect/cleanup.
 - [ ] Representative Graph and Exchange collection commands with synthetic records; compare intended filters and expected outputs, exercise failures and partial reports, confirm no unsupported completeness claims.
 - [ ] Test certificate replacement and uninstall only in disposable authorized tenant; confirm local evidence retained.
 - [ ] Review broad permission risks, unresolved API/role mappings, signing and supply-chain controls documented in [security review](SECURITY-REVIEW.md). Decide whether remaining risks block release.
-- [ ] Review license/attribution, guides and release notes. Builds are unsigned unless signing is separately implemented.
+- [ ] Review license/attribution, guides and release notes; confirm the exact PS2EXE hosting code redistribution terms and retain applicable notices. Verify both license files match the reviewed repository originals and accompany the executable. Builds are unsigned unless signing is separately implemented.
 - [ ] Explicit release authorization; no tags or publication before approval.
 
 ## Evaluation-only v0.2.0 beta exception
