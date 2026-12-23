@@ -1,6 +1,6 @@
 # M.E.G. v0.2.0 — Initial public beta
 
-**Evaluation only. Not production-validated.** Use only in isolated Microsoft 365 test tenants for which you have explicit authorization. Live tenant setup, effective permissions, certificate-based authentication, and end-to-end Graph and Exchange evidence collection have not been validated. Do not rely on this beta for production incident response, legal preservation, or evidentiary completeness.
+**Initial public beta.** Earlier versions have been tested against a live Microsoft 365 tenant by the maintainer. As with any beta, validate the current version in an isolated, authorized environment before relying on it for operational investigations or legal preservation.
 
 M.E.G. (Microsoft Extractor GUI) is an independent Windows PowerShell/WPF front-end for the Invictus-IR Microsoft-Extractor-Suite. It is not an official Microsoft or Invictus-IR product.
 
@@ -12,7 +12,7 @@ M.E.G. (Microsoft Extractor GUI) is an independent Windows PowerShell/WPF front-
 - Module management, structured module status display, compact Windows interface, and embedded multi-resolution icon.
 
 ## Validation and limitations
-The preceding v0.1.7 Build #50 passed 84 offline regression tests with zero analyzer errors and 120 existing warnings. Windows GUI visual checks were performed on Build #49; live tenant testing remains outstanding. The v0.2.0 candidate must undergo its own artifact and GUI checks before publication.
+The preceding v0.1.7 Build #50 passed 84 offline regression tests with zero analyzer errors and 120 existing warnings. Windows GUI visual checks were performed on Build #49. Earlier versions were tested in a live tenant by the maintainer; subsequent changes have not yet been retested end to end. The v0.2.0 candidate must undergo its own artifact and GUI checks before publication.
 
 The installer requests broad application permissions and may change cloud app registrations, credentials, grants and roles. Review the permission audit and security review before setup. Health checks and successful commands do not prove effective authorization for every operation, complete acquisition, or source integrity. Reports may be missing after abrupt termination and may contain sensitive case information. Evidence hashing is intentionally deferred. Upstream module compatibility, licensing, log retention and service availability affect results.
 
