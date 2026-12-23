@@ -4351,8 +4351,7 @@ function Remove-StaleTempScript {
 # Keep new validation messages visible even when the user collapsed the panel.
 foreach ($name in 'txtErrors','txtWarnings') {
     $controls[$name].Add_TextChanged({
-        param($sender, $eventArgs)
-        if (-not [string]::IsNullOrWhiteSpace($sender.Text)) { $controls.expValidation.IsExpanded = $true }
+        if (-not [string]::IsNullOrWhiteSpace($this.Text)) { $controls.expValidation.IsExpanded = $true }
     })
 }
 
