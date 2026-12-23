@@ -15,9 +15,9 @@ A successful CI build is necessary but not sufficient. Record reviewer, exact co
 
 ## Evaluation-only v0.2.0 beta exception
 
-The first public beta is proposed for isolated, authorized test environments only. It is not a production-ready release. Live tenant checks above remain unchecked and are mandatory before stable/production-ready publication. Do not mark them passed based on offline tests or screenshots.
+The first public beta is proposed for isolated, authorized test environments only. It is not a production-ready release. The maintainer reports live tenant testing of earlier versions. The checklist above tracks validation of the current candidate, including regression testing of subsequent changes; these checks remain mandatory before stable/production-ready publication. Do not mark them passed based on earlier-version testing, offline tests or screenshots.
 
-Before a beta tag, explicitly review and accept the documented outstanding risks (including broad application permissions, unverified live authorization, unsigned distribution and upstream compatibility), independently verify the exact release candidate artifacts, and repeat the Windows smoke test on that candidate. Review the [beta release notes](RELEASE-NOTES-0.2.0.md) and obtain explicit authorization to publish. If any beta-blocking risk or regression remains, do not publish. A branch or PR does not constitute publication approval.
+Before a beta tag, explicitly review and accept the documented outstanding risks (including broad application permissions, current-version authorization and compatibility, unsigned distribution and upstream compatibility), independently verify the exact release candidate artifacts, and repeat the Windows smoke test on that candidate. Review the [beta release notes](RELEASE-NOTES-0.2.0.md) and obtain explicit authorization to publish. If any beta-blocking risk or regression remains, do not publish. A branch or PR does not constitute publication approval.
 
 ## Local automated checks (Windows PowerShell 5.1)
 
@@ -33,4 +33,4 @@ Use approved module sources; review publisher trust and repository controls. CI 
 
 After the applicable release-blocking gates are closed, documented risks accepted and explicit approval obtained, ensure main contains the tested commit with matching application and installer versions. Create and push a matching vMAJOR.MINOR.PATCH tag on that exact commit. The workflow verifies the tag version, main ancestry and downloaded checksum before publishing. The v0.2.0 workflow publishes only that version as a GitHub pre-release and never designates it the latest stable release. Later versions require a deliberate review of release policy. PR and ordinary main builds do not publish. A tag must not be created simply to test compilation.
 
-No live tenant or interactive Windows validation is implied by this document.
+Earlier-version live tenant testing is acknowledged; this checklist does not establish current-version live tenant or interactive Windows validation.
