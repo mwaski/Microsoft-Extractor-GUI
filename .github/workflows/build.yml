@@ -105,11 +105,17 @@ jobs:
           $actualVersion = '{0}.{1}.{2}.{3}' -f $exe.VersionInfo.FileMajorPart, $exe.VersionInfo.FileMinorPart, $exe.VersionInfo.FileBuildPart, $exe.VersionInfo.FilePrivatePart
           if ($actualVersion -ne "$env:MEG_VERSION.0") { throw "Unexpected file version: $actualVersion" }
 
-      - name: Generate SHA-256 checksum
+      - name: Package license notices and generate SHA-256 checksums
         run: |
           $ErrorActionPreference = 'Stop'
-          $hash = Get-FileHash ".\build\MEG-v$env:MEG_VERSION-win-x64.exe" -Algorithm SHA256
-          "$($hash.Hash.ToLowerInvariant())  MEG-v$env:MEG_VERSION-win-x64.exe" | Out-File '.\build\SHA256SUMS.txt' -Encoding ascii
+          Copy-Item -LiteralPath LICENSE -Destination build/LICENSE.txt
+          Copy-Item -LiteralPath THIRD-PARTY-NOTICES.txt -Destination build/THIRD-PARTY-NOTICES.txt
+          $files = @("MEG-v$env:MEG_VERSION-win-x64.exe", 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt')
+          $lines = foreach ($name in $files) {
+            $hash = Get-FileHash -LiteralPath (Join-Path build $name) -Algorithm SHA256
+            "$($hash.Hash.ToLowerInvariant())  $name"
+          }
+          $lines | Out-File '.\build\SHA256SUMS.txt' -Encoding ascii
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -132,7 +138,14 @@ jobs:
 
       - name: Verify downloaded checksum
         working-directory: release
-        run: sha256sum -c SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          test "$(wc -l < SHA256SUMS.txt)" -eq 3
+          for file in MEG-v${{ needs.build.outputs.version }}-win-x64.exe LICENSE.txt THIRD-PARTY-NOTICES.txt; do
+            test -s "$file"
+            test "$(awk -v name="$file" '$2 == name {count++} END {print count+0}' SHA256SUMS.txt)" -eq 1
+          done
+          sha256sum --strict -c SHA256SUMS.txt
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -162,7 +175,14 @@ jobs:
 
       - name: Verify checksum
         working-directory: release
-        run: sha256sum -c SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          test "$(wc -l < SHA256SUMS.txt)" -eq 3
+          for file in MEG-v${{ needs.build.outputs.version }}-win-x64.exe LICENSE.txt THIRD-PARTY-NOTICES.txt; do
+            test -s "$file"
+            test "$(awk -v name="$file" '$2 == name {count++} END {print count+0}' SHA256SUMS.txt)" -eq 1
+          done
+          sha256sum --strict -c SHA256SUMS.txt
 
       - name: Publish GitHub release
         env:
@@ -173,4 +193,4 @@ jobs:
             echo "This beta publication workflow is limited to v0.2.0; review release policy before publishing another version."
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false --title "M.E.G. v0.2.0 Beta" --notes-file docs/RELEASE-NOTES-0.2.0.md release/*.exe release/SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false --title "M.E.G. v0.2.0 Beta" --notes-file docs/RELEASE-NOTES-0.2.0.md release/*.exe release/SHA256SUMS.txt release/LICENSE.txt release/THIRD-PARTY-NOTICES.txt
