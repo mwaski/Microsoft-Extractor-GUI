@@ -2,7 +2,7 @@
 
 **Microsoft 365 forensic collection for Windows.**
 
-> **v0.2.0 beta candidate — not production-validated.** Intended for evaluation in isolated, authorized test tenants. Live tenant provisioning and end-to-end collection have not been validated. Review [beta release notes](docs/RELEASE-NOTES-0.2.0.md), permission requirements and organizational authorization before using setup.
+> **v0.2.0 beta candidate.** Earlier versions have been tested against a live Microsoft 365 tenant by the maintainer. This beta includes subsequent changes; validate the current version in an authorized environment before operational use. Review [beta release notes](docs/RELEASE-NOTES-0.2.0.md), permission requirements and organizational authorization before using setup.
 
 M.E.G. is an independent PowerShell/WPF front-end by Michael Waski (mwaski) for the [Invictus-IR Microsoft-Extractor-Suite](https://github.com/invictus-ir/Microsoft-Extractor-Suite). It helps authorized investigators configure certificate-based app authentication, scope and preview collection commands, check readiness and document collection execution. It is not an official Microsoft or Invictus-IR product.
 
