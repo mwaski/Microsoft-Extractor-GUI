@@ -168,4 +168,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "M.E.G. $GITHUB_REF_NAME" --generate-notes release/*.exe release/SHA256SUMS.txt
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" != "v0.2.0" ]]; then
+            echo "This beta publication workflow is limited to v0.2.0; review release policy before publishing another version."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false --title "M.E.G. v0.2.0 Beta" --notes-file docs/RELEASE-NOTES-0.2.0.md release/*.exe release/SHA256SUMS.txt
