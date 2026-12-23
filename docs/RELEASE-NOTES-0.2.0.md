@@ -16,6 +16,8 @@ The preceding v0.1.7 Build #50 passed 84 offline regression tests with zero anal
 
 The installer requests broad application permissions and may change cloud app registrations, credentials, grants and roles. Review the permission audit and security review before setup. Health checks and successful commands do not prove effective authorization for every operation, complete acquisition, or source integrity. Reports may be missing after abrupt termination and may contain sensitive case information. Evidence hashing is intentionally deferred. Upstream module compatibility, licensing, log retention and service availability affect results.
 
+Release assets include the Windows x64 executable, LICENSE.txt, THIRD-PARTY-NOTICES.txt and SHA256SUMS.txt. Keep the notices with the executable; the manifest covers the executable and both notices. Original M.E.G. code is MIT licensed; PS2EXE hosting code is subject to the Microsoft Limited Public License 1.1, including its platform restriction. Separately installed collection modules retain their own terms.
+
 Windows x64 builds are unsigned. SHA256SUMS.txt verifies software bytes against the accompanying manifest, not publisher authenticity or evidence integrity. Do not bypass organizational application controls.
 
 ## Getting started
