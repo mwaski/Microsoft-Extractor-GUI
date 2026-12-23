@@ -5,7 +5,7 @@ Development history; these entries describe repository milestones, not published
 ## 0.2.0 — Initial public beta candidate (unpublished)
 - Consolidates the certificate-authenticated command builder, module management, pre-collection health checks, collection reporting, and Windows interface refinements.
 - Automated distribution will explicitly mark this version as a pre-release; software artifact checksums are included.
-- Live tenant provisioning, Graph and Exchange collection validation, and evidence completeness/integrity validation remain outstanding.
+- Earlier versions underwent live tenant testing by the maintainer; the latest changes have not yet been retested end to end. Evidence completeness and integrity are not independently established.
 - See [beta release notes](docs/RELEASE-NOTES-0.2.0.md) for scope, risks and feedback guidance.
 
 ## 0.1.7 — Branding and documentation
