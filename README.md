@@ -2,6 +2,8 @@
 
 **Microsoft 365 forensic collection for Windows.**
 
+> **v0.2.0 beta candidate — not production-validated.** Intended for evaluation in isolated, authorized test tenants. Live tenant provisioning and end-to-end collection have not been validated. Review [beta release notes](docs/RELEASE-NOTES-0.2.0.md), permission requirements and organizational authorization before using setup.
+
 M.E.G. is an independent PowerShell/WPF front-end by Michael Waski (mwaski) for the [Invictus-IR Microsoft-Extractor-Suite](https://github.com/invictus-ir/Microsoft-Extractor-Suite). It helps authorized investigators configure certificate-based app authentication, scope and preview collection commands, check readiness and document collection execution. It is not an official Microsoft or Invictus-IR product.
 
 ## Start here
@@ -48,7 +50,7 @@ A completed command is not proof of complete acquisition. Health checks are advi
 
 ## Development
 
-Every PR runs offline Pester and PSScriptAnalyzer checks before compilation. Windows GUI and live tenant testing are separate requirements. See the [release-readiness checklist](docs/RELEASE-READINESS.md) for pinned tools, build verification and authorized tag publication. No release should be published until those gates are satisfied.
+Every PR runs offline Pester and PSScriptAnalyzer checks before compilation. Windows GUI and live tenant testing are separate requirements. See the [release-readiness checklist](docs/RELEASE-READINESS.md) for pinned tools, build verification and authorized tag publication. Stable or production-ready releases require the complete validation gates. An evaluation-only beta requires explicit maintainer acceptance of documented outstanding risks, verified build artifacts and separate publication authorization; see the release-readiness checklist.
 
 ## Credits
 
