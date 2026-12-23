@@ -1,142 +1,55 @@
 # M.E.G. — Microsoft Extractor GUI
 
+**Microsoft 365 forensic collection for Windows.**
 
-A Windows GUI front-end for Microsoft 365 / Entra ID forensic log collection. M.E.G. provisions a hardened, certificate-authenticated Entra app registration in a tenant, then gives you a point-and-click command builder for the [Invictus-IR Microsoft-Extractor-Suite](https://github.com/invictus-ir/Microsoft-Extractor-Suite) — so you can scope, preview, and run incident-response collections without hand-writing PowerShell.
+M.E.G. is an independent PowerShell/WPF front-end by Michael Waski (mwaski) for the [Invictus-IR Microsoft-Extractor-Suite](https://github.com/invictus-ir/Microsoft-Extractor-Suite). It helps authorized investigators configure certificate-based app authentication, scope and preview collection commands, check readiness and document collection execution. It is not an official Microsoft or Invictus-IR product.
 
----
+## Start here
 
-## What it does
+- [Quick start](docs/QUICK-START.md): installation and first collection.
+- [User guide](docs/USER-GUIDE.md): tenant setup, command builder, health checks, reports and cleanup.
+- [Troubleshooting](docs/TROUBLESHOOTING.md): common failures and safe next steps.
+- [Permission audit](docs/API-PERMISSIONS.md) and [security review](docs/SECURITY-REVIEW.md): existing broad permissions, unresolved issues and limitations.
+- [Health checks](docs/HEALTH-CHECK.md), [collection reporting](docs/COLLECTION-REPORTING.md), [analyzer review](docs/ANALYZER-REVIEW.md).
+- [Changelog](CHANGELOG.md) and [release readiness](docs/RELEASE-READINESS.md).
 
-- **Tenant onboarding** — Creates an Entra ID app registration (`Microsoft Extractor GUI`) with a self-signed certificate, assigns the Microsoft Graph + Exchange Online application permissions needed for collection, and grants admin consent programmatically.
-- **Command builder** — A categorized checklist of collection cmdlets (Exchange Online, Graph identity/devices/policies, audit logs, Unified Audit Log) that generates ready-to-run, correctly-quoted PowerShell commands.
-- **Global & per-cmdlet options** — Configure output directory, encoding, date ranges, user filters, and cmdlet-specific parameters from the UI.
-- **Unified Audit Log helpers** — Pull UAL via Graph (`Get-UALGraph`) by last-N-days, an explicit date range, or "pull all," with an optional **Triage mode** that filters to a curated operations list.
-- **Setup / Update / Uninstall** — Install the required PowerShell modules (Microsoft-Extractor-Suite, Microsoft.Graph, ExchangeOnlineManagement), update them, or tear the app registration back down.
-- **Pre-flight checks** — A "Test UAL" action confirms unified audit logging is actually enabled in the tenant before you build a collection.
+## What M.E.G. does
 
-## How it works
+| Feature | Purpose |
+| --- | --- |
+| Tenant onboarding | Provision an Entra application and certificate, request configured permissions and consent; requires authorized administrative access. |
+| Command builder | Select Graph and Exchange collections, users, date ranges and filters; preview PowerShell before executing. |
+| UAL helpers | Graph UAL date range, last-N-days, pull-all and triage filters; classic UAL via Exchange. |
+| Health Check | Local readiness and optional read-only cloud probes with PASS/WARN/FAIL/UNVERIFIED results. |
+| Collection Report | Per-phase HTML and JSON summaries, optional case and examiner, UTC timing and observed failures. |
+| Setup | Install, update and remove collection modules; tenant uninstall is a separate cloud operation. |
 
-The GUI manages tenant configs under a `ConfigRoot` (default `C:\Microsoft_Extractor_GUI`), each holding the tenant's app ID, tenant ID, certificate thumbprint, primary domain, and output path. Collections authenticate to Graph and Exchange Online using the app's certificate — no interactive sign-in or stored secrets per run.
+Collections include Entra audit and sign-in logs, users, groups, devices, MFA, risk, OAuth grants, policies, roles and licensing; Graph email and attachments; Exchange mailbox auditing, permissions, rules, transport, message trace and classic UAL. Availability depends on licensing, upstream compatibility and actual authorization.
 
-The installer logic is embedded in the same script (single source of truth) and is launched in its own elevated PowerShell window when you click **Install / Setup Tenant**.
+## Downloads and requirements
 
-## Windows downloads and releases
+Use a published [release](https://github.com/mwaski/Microsoft-Extractor-GUI/releases) if available, or a successful [Actions build](https://github.com/mwaski/Microsoft-Extractor-GUI/actions) for testing. No public release is implied by a successful build. Builds are unsigned Windows x64 executables. Verify the software checksum before use; see the quick-start guide.
 
-For published builds, visit [GitHub Releases](https://github.com/mwaski/Microsoft-Extractor-GUI/releases). If no release has been published yet, use the artifact from a successful [GitHub Actions build](https://github.com/mwaski/Microsoft-Extractor-GUI/actions).
+Windows PowerShell 5.1 hosts the GUI. PowerShell 7 is strongly recommended for Graph UAL collection. Required modules include Microsoft-Extractor-Suite, Microsoft.Graph and ExchangeOnlineManagement; the Setup tab also offers Microsoft.Graph.Beta. Use a separate authorized test tenant before production deployment. Review the permission audit before granting access.
 
-Each release contains a versioned Windows x64 executable and a SHA256SUMS.txt file. The executable is a packaged Windows PowerShell application; PowerShell 7 and the collection modules are still required or recommended as described below. Builds are currently unsigned.
-
-Verify the executable before launching it. For example, from the directory containing both downloaded files:
-
-```powershell
-$expected, $file = (Get-Content .\SHA256SUMS.txt -Raw).Trim() -split '\s+', 2
-if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
-    throw 'Checksum mismatch'
-}
-```
-
-### Maintainer release process
-
-The application version is defined in the main PowerShell script as the MegVersion script variable and mirrored in the embedded installer's ScriptVersion variable. Update both to the same major.minor.patch value using a pull request, confirm the build and checksum verification jobs pass, and test the executable on Windows before merging. Then create and push a matching tag on the tested main commit, for example:
-
-```bash
-git checkout main
-git pull --ff-only
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-The existing build workflow compiles the tagged version, checks the Windows file version, verifies the downloaded checksum, and publishes the executable and checksum with generated release notes. A mismatched tag fails the build. Pull requests and ordinary main pushes never publish releases. GitHub Actions artifacts are temporary; published release assets remain available until removed. The example tag is illustrative; use the actual synchronized application and installer version.
-
-## Requirements
-
-- **Windows** with PowerShell.
-- **PowerShell 7 (`pwsh`) is strongly recommended.** `Get-UALGraph` is known to fail with `BadRequest` under Windows PowerShell 5.1 (a JSON date-serialization bug). The GUI warns you when it falls back to `powershell.exe`.
-- A tenant account with sufficient privileges to create an app registration and grant admin consent during setup (Global Administrator or equivalent).
-- The following modules (the **M.E.G Setup** tab can install them for you):
-  - `Microsoft-Extractor-Suite`
-  - `Microsoft.Graph`
-  - `ExchangeOnlineManagement`
-
-## Usage
+Source launch:
 
 ```powershell
-# Normal launch (Commercial cloud)
 .\Microsoft_Extractor_GUI.ps1
-
-# Rotate the certificate on an existing app registration
-.\Microsoft_Extractor_GUI.ps1 -NewCert
-
-# Keep the console window visible behind the GUI (useful for debugging)
 .\Microsoft_Extractor_GUI.ps1 -ShowConsole
-
-# Use a custom config/output root
-.\Microsoft_Extractor_GUI.ps1 -ConfigRoot "D:\Cases\Contoso"
-
-# Show help
-.\Microsoft_Extractor_GUI.ps1 -Help
+.\Microsoft_Extractor_GUI.ps1 -ConfigRoot 'D:\Cases\MEG'
 ```
 
-### Typical workflow
+The default configuration root is `C:\Microsoft_Extractor_GUI`. Protect the configuration, certificate private key and collected data. The installer is embedded in the script and runs in a separate PowerShell window. Certificate replacement is an explicit administrative action, not routine troubleshooting.
 
-1. **Install / Setup Tenant** — provision the app registration and certificate, grant consent.
-2. **Test UAL** — confirm unified audit logging is enabled.
-3. **M365 Command Builder** — tick the log collections you need.
-4. **Global / Per-Cmdlet Options** — set the output directory, date range, and any parameters.
-5. **Build Commands** — preview the generated PowerShell.
-6. **Execute** — run the collection (in PowerShell 7 when available).
+## Forensic limitations
 
-## Permissions requested
+A completed command is not proof of complete acquisition. Health checks are advisory; read-back is not a guarantee of effective permission for every cmdlet. Reports record observations and requested commands, not independently verified cloud-source authenticity or integrity. Evidence hashing is intentionally deferred. Software artifact SHA-256 checksums are separate from evidence integrity.
 
-Setup assigns the following **application** (app-only) permissions and grants admin consent.
+## Development
 
-**Microsoft Graph**
+Every PR runs offline Pester and PSScriptAnalyzer checks before compilation. Windows GUI and live tenant testing are separate requirements. See the [release-readiness checklist](docs/RELEASE-READINESS.md) for pinned tools, build verification and authorized tag publication. No release should be published until those gates are satisfied.
 
-| Permission | Purpose |
-| --- | --- |
-| `Application.ReadWrite.All`, `Application.Read.All` | Manage the app registration |
-| `AuditLog.Read.All`, `AuditLogsQuery.Read.All` | Entra audit & sign-in logs, UAL via Graph |
-| `Directory.Read.All` | Directory objects |
-| `IdentityRiskEvent.Read.All`, `IdentityRiskyUser.Read.All` | Risk detections / risky users |
-| `Mail.ReadBasic.All`, `Mail.ReadWrite` | Mail collection |
-| `MailboxSettings.Read` | Mailbox rules / settings |
-| `Policy.Read.All` | Conditional Access & policy posture |
-| `UserAuthenticationMethod.Read.All` | MFA / auth methods |
-| `User.Read.All`, `Group.Read.All`, `Device.Read.All` | Users, groups, devices |
-| `RoleManagement.Read.Directory`, `RoleEligibilitySchedule.Read.Directory`, `RoleAssignmentSchedule.Read.Directory` | Role activity / PIM |
-| `SecurityEvents.Read.All` | Security alerts / secure score |
+## Credits
 
-**Office 365 Exchange Online**
-
-| Permission | Purpose |
-| --- | --- |
-| `Exchange.ManageAsApp` | App-only Exchange Online connection |
-| `Mail.ReadWrite` | Mail item access |
-
-## Collections available
-
-- **Exchange Online — Mailbox:** audit status, permissions, inbox rules (`Get-MailboxRules` / `Show-MailboxRules`)
-- **Exchange Online — Audit logs:** `Get-AdminAuditLog`, `Get-MailboxAuditLog`, classic Unified Audit Log (`Get-UAL`)
-- **Exchange Online — Email:** `Get-Email`, `Get-Attachment`, `Show-Email`
-- **Exchange Online — Mail items accessed:** `Get-Sessions`, `Get-MessageIDs`
-- **Exchange Online — Transport:** transport rules, 90-day message trace
-- **Graph — Identity:** users, admins, MFA, risky detections/users, OAuth permissions
-- **Graph — Devices & Groups:** devices, groups, group members, dynamic groups
-- **Graph — Policies & Posture:** Conditional Access, security defaults, secure score, security alerts
-- **Graph — Roles & Licenses:** role activity, PIM assignments, licenses
-- **Graph — Logs:** Entra audit logs, Entra sign-in logs, mailbox rules via Graph
-- **Unified Audit Log (Graph):** date-range / last-N-days / pull-all, with optional Triage mode
-
-## Development and automated tests
-
-Every PR, main build and release-tag build runs offline Pester regression tests and PSScriptAnalyzer before compilation. Tests parse the source and embedded installer, require matching version declarations, validate XAML structure, exercise collection parameter formatting and read synthetic tenant configurations in Pester's temporary TestDrive. They do not launch the GUI, authenticate to Microsoft 365, or modify a real tenant.
-
-To run the same checks locally in Windows PowerShell 5.1:
-
-```powershell
-Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
-Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
-.\tests\Invoke-QualityChecks.ps1
-```
-
-Failed tests and analyzer errors block compilation. Analyzer warnings and informational findings are retained for review rather than treated as a clean bill of health. The GitHub Actions quality artifact includes NUnit XML and analyzer JSON reports. Interactive GUI, authentication and end-to-end collection testing remain separate requirements before publishing a release.
+The collection engine is the Invictus-IR Microsoft-Extractor-Suite and its contributors. M.E.G. also uses Microsoft PowerShell modules, WPF, Pester, PSScriptAnalyzer and PS2EXE. Refer to each upstream project for its terms and licensing. The original M.E.G. shield/search icon is project branding, not a Microsoft logo.

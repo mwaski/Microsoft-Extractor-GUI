@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.1.6'
+$script:MegVersion = '0.1.7'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.1.6"
+$ScriptVersion = "0.1.7"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -1422,7 +1422,48 @@ Add-Type -AssemblyName WindowsBase
         Width="1120"
         MinHeight="640"
         MinWidth="900"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI" FontSize="12" Background="#F3F6FA" Foreground="#20364C">
+    <Window.Icon>
+        <DrawingImage>
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#142C46" Geometry="M0,0 H64 V64 H0 Z"/>
+                    <GeometryDrawing Brush="#64C8E8" Geometry="M32,5 L56,15 V32 C56,46 44,55 32,60 C20,55 8,46 8,32 V15 Z"/>
+                    <GeometryDrawing Brush="#142C46" Geometry="M32,9 L52,17 V32 C52,44 42,51 32,56 C22,51 12,44 12,32 V17 Z"/>
+                    <GeometryDrawing Brush="#E2EFFF" Geometry="M19,20 H29 V30 H19 Z M34,20 H44 V30 H34 Z M19,35 H29 V45 H19 Z"/>
+                    <GeometryDrawing Brush="#64C8E8" Geometry="M39,32 A9,9 0 1 1 38.99,32 Z M44,46 L47,43 L55,51 L52,54 Z"/>
+                    <GeometryDrawing Brush="#142C46" Geometry="M39,36 A5,5 0 1 1 38.99,36 Z"/>
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+    </Window.Icon>
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="MinHeight" Value="28"/>
+        </Style>
+        <Style x:Key="PrimaryAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#287CA5"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="#195B7E"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="#E1E7EF"/>
+                    <Setter Property="Foreground" Value="#687789"/>
+                    <Setter Property="BorderBrush" Value="#C2CDD9"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="GroupBox">
+            <Setter Property="Padding" Value="4"/>
+            <Setter Property="BorderBrush" Value="#B8C6D6"/>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Padding" Value="9,6"/>
+        </Style>
+    </Window.Resources>
 
     <Grid Margin="10">
         <Grid.RowDefinitions>
@@ -1435,10 +1476,18 @@ Add-Type -AssemblyName WindowsBase
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock Text="M.E.G. - Microsoft Extractor GUI"
-                   FontSize="18"
-                   FontWeight="SemiBold"
-                   Margin="0,0,0,10"/>
+        <Border Background="#142C46" CornerRadius="6" Padding="12,9" Margin="0,0,0,10">
+            <DockPanel>
+                <TextBlock Name="txtBrandVersion" DockPanel.Dock="Right" Foreground="#C7E9F5" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal">
+                    <Image Source="{Binding Icon, RelativeSource={RelativeSource AncestorType=Window}}" Width="36" Height="36" Margin="0,0,12,0"/>
+                    <StackPanel>
+                        <TextBlock Text="M.E.G.  |  Microsoft Extractor GUI" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+                        <TextBlock Text="Microsoft 365 forensic collection" Foreground="#C7E9F5"/>
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </Border>
 
         <Grid Grid.Row="1" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
@@ -1455,45 +1504,38 @@ Add-Type -AssemblyName WindowsBase
             </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="2" Margin="0,0,0,10">
+        <Grid Grid.Row="2" Margin="0,0,0,6">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="180"/>
+                <ColumnDefinition Width="150"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="140"/>
+                <ColumnDefinition Width="145"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-
-            <TextBlock Text="Primary Domain:" Grid.Row="0" Grid.Column="0"/>
-            <TextBox Name="txtDomain" Grid.Row="0" Grid.Column="1" IsReadOnly="True"/>
-
-            <TextBlock Text="Output Directory:" Grid.Row="0" Grid.Column="2" Margin="10,0,0,0"/>
-            <TextBox Name="txtOutputDir" Grid.Row="0" Grid.Column="3"/>
-
-            <TextBlock Text="Tenant ID:" Grid.Row="1" Grid.Column="0" Margin="0,6,0,0"/>
-            <TextBox Name="txtTenantId" Grid.Row="1" Grid.Column="1" IsReadOnly="True" Margin="0,6,0,0"/>
-
-            <TextBlock Text="App ID:" Grid.Row="2" Grid.Column="0" Margin="0,6,0,0"/>
-            <TextBox Name="txtAppId" Grid.Row="2" Grid.Column="1" IsReadOnly="True" Margin="0,6,0,0"/>
-
-            <TextBlock Text="Certificate Thumbprint:" Grid.Row="3" Grid.Column="0" Margin="0,6,0,0"/>
-            <TextBox Name="txtThumbprint" Grid.Row="3" Grid.Column="1" IsReadOnly="True" Margin="0,6,0,0"/>
+            <TextBlock Text="Primary Domain:" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center"/>
+            <TextBox Name="txtDomain" Grid.Row="0" Grid.Column="1" IsReadOnly="True" MinHeight="24"/>
+            <TextBlock Text="Output Directory:" Grid.Row="0" Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            <TextBox Name="txtOutputDir" Grid.Row="0" Grid.Column="3" MinHeight="24"/>
+            <TextBlock Text="Tenant ID:" Grid.Row="1" Grid.Column="0" Margin="0,4,0,0" VerticalAlignment="Center"/>
+            <TextBox Name="txtTenantId" Grid.Row="1" Grid.Column="1" IsReadOnly="True" Margin="0,4,0,0" MinHeight="24"/>
+            <TextBlock Text="App ID:" Grid.Row="1" Grid.Column="2" Margin="10,4,0,0" VerticalAlignment="Center"/>
+            <TextBox Name="txtAppId" Grid.Row="1" Grid.Column="3" IsReadOnly="True" Margin="0,4,0,0" MinHeight="24"/>
+            <TextBlock Text="Certificate Thumbprint:" Grid.Row="2" Grid.Column="0" Margin="0,4,0,0" VerticalAlignment="Center"/>
+            <TextBox Name="txtThumbprint" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" IsReadOnly="True" Margin="0,4,0,0" MinHeight="24"/>
         </Grid>
 
-        <GroupBox Grid.Row="3" Header="Validation Results" Margin="0,0,0,10">
+        <Expander Name="expValidation" Grid.Row="3" Header="Validation Results" IsExpanded="True" Margin="0,0,0,6">
             <StackPanel Margin="6">
                 <TextBlock Text="Errors:" FontWeight="SemiBold"/>
-                <TextBox Name="txtErrors" Foreground="DarkRed" IsReadOnly="True" Height="50" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+                <TextBox Name="txtErrors" Foreground="DarkRed" IsReadOnly="True" Height="40" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
                 <TextBlock Text="Warnings:" FontWeight="SemiBold" Margin="0,6,0,0"/>
-                <TextBox Name="txtWarnings" Foreground="DarkGoldenrod" IsReadOnly="True" Height="50" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+                <TextBox Name="txtWarnings" Foreground="DarkGoldenrod" IsReadOnly="True" Height="40" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
             </StackPanel>
-        </GroupBox>
+        </Expander>
 
         <TabControl Grid.Row="4" Name="tabMain">
             <TabItem Header="M365 Command Builder">
@@ -1623,10 +1665,13 @@ Add-Type -AssemblyName WindowsBase
 
             <TabItem Header="Global Options">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
-                    <Grid Margin="10">
+                    <StackPanel Margin="16" MaxWidth="850" HorizontalAlignment="Left">
+                    <TextBlock Text="Collection-wide options" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <TextBlock Text="Set optional user filters and output preferences for supported commands." TextWrapping="Wrap" Margin="0,0,0,12"/>
+                    <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="180"/>
-                            <ColumnDefinition Width="260"/>
+                            <ColumnDefinition Width="360"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
@@ -1640,11 +1685,11 @@ Add-Type -AssemblyName WindowsBase
                         </Grid.RowDefinitions>
 
                         <TextBlock Text="-UserIds:"           Grid.Row="0" Grid.Column="0" Margin="0,4,0,4"/>
-                        <TextBox   Name="txtGlobalUserId"     Grid.Row="0" Grid.Column="1" Margin="0,2,0,2"
+                        <TextBox   Name="txtGlobalUserId"     Grid.Row="0" Grid.Column="1" Margin="0,5,0,5" MinHeight="28"
                                    ToolTip="One or more users (email/UPN/ID), separated by commas, semicolons, or spaces. Quoting and formatting are handled automatically per cmdlet; single-user cmdlets (Get-Users, Get-Email, etc.) get one command per user."/>
 
                         <TextBlock Text="-Output:"            Grid.Row="1" Grid.Column="0" Margin="0,4,0,4"/>
-                        <ComboBox  Name="cmbGlobalOutput"     Grid.Row="1" Grid.Column="1" Margin="0,2,0,2">
+                        <ComboBox  Name="cmbGlobalOutput"     Grid.Row="1" Grid.Column="1" Margin="0,5,0,5" MinHeight="28">
                             <ComboBoxItem Content=""/>
                             <ComboBoxItem Content="CSV"/>
                             <ComboBoxItem Content="JSON"/>
@@ -1653,7 +1698,7 @@ Add-Type -AssemblyName WindowsBase
                         </ComboBox>
 
                         <TextBlock Text="-Encoding:"          Grid.Row="2" Grid.Column="0" Margin="0,4,0,4"/>
-                        <ComboBox  Name="cmbGlobalEncoding"   Grid.Row="2" Grid.Column="1" Margin="0,2,0,2" IsEditable="True">
+                        <ComboBox  Name="cmbGlobalEncoding"   Grid.Row="2" Grid.Column="1" Margin="0,5,0,5" MinHeight="28" IsEditable="True">
                             <ComboBoxItem Content=""/>
                             <ComboBoxItem Content="ASCII"/>
                             <ComboBoxItem Content="BigEndianUnicode"/>
@@ -1666,7 +1711,7 @@ Add-Type -AssemblyName WindowsBase
                         </ComboBox>
 
                         <TextBlock Text="-LogLevel:"          Grid.Row="3" Grid.Column="0" Margin="0,4,0,4"/>
-                        <ComboBox  Name="cmbGlobalLogLevel"   Grid.Row="3" Grid.Column="1" Margin="0,2,0,2">
+                        <ComboBox  Name="cmbGlobalLogLevel"   Grid.Row="3" Grid.Column="1" Margin="0,5,0,5" MinHeight="28">
                             <ComboBoxItem Content=""/>
                             <ComboBoxItem Content="None"/>
                             <ComboBoxItem Content="Minimal"/>
@@ -1679,6 +1724,7 @@ Add-Type -AssemblyName WindowsBase
                         <TextBlock Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,12,0,0" TextWrapping="Wrap"
                                    Text="Global switches are appended to every emitted cmdlet that supports them. Blank ComboBoxes are omitted. -UserIds, -Output, and -MergeOutput only apply to cmdlets that document them; the rest use their defaults."/>
                     </Grid>
+                    </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
@@ -1686,7 +1732,7 @@ Add-Type -AssemblyName WindowsBase
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
                     <StackPanel Margin="10">
 
-                        <Expander Header="Get-UALGraph" FontWeight="SemiBold" Margin="0,0,0,6">
+                        <Expander Header="Get-UALGraph" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
                             <Grid Margin="10,8,10,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="180"/>
@@ -1706,27 +1752,27 @@ Add-Type -AssemblyName WindowsBase
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Text="-IpAddress:"        Grid.Row="0" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalIp"           Grid.Row="0" Grid.Column="1" Margin="0,2,0,2"
+                                <TextBox   Name="txtUalIp"           Grid.Row="0" Grid.Column="1" Margin="0,4,0,4"
                                            ToolTip="One or more IPs, separated by commas or spaces - emitted as a PowerShell array."/>
 
                                 <TextBlock Text="-Service:"          Grid.Row="1" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalService"      Grid.Row="1" Grid.Column="1" Margin="0,2,0,2"/>
+                                <TextBox   Name="txtUalService"      Grid.Row="1" Grid.Column="1" Margin="0,4,0,4"/>
 
                                 <TextBlock Text="-Keyword:"          Grid.Row="2" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalKeyword"      Grid.Row="2" Grid.Column="1" Margin="0,2,0,2"/>
+                                <TextBox   Name="txtUalKeyword"      Grid.Row="2" Grid.Column="1" Margin="0,4,0,4"/>
 
                                 <TextBlock Text="-RecordType:"       Grid.Row="3" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalRecordType"   Grid.Row="3" Grid.Column="1" Margin="0,2,0,2"/>
+                                <TextBox   Name="txtUalRecordType"   Grid.Row="3" Grid.Column="1" Margin="0,4,0,4"/>
 
                                 <TextBlock Text="-ObjectID:"         Grid.Row="4" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalObjectId"     Grid.Row="4" Grid.Column="1" Margin="0,2,0,2"/>
+                                <TextBox   Name="txtUalObjectId"     Grid.Row="4" Grid.Column="1" Margin="0,4,0,4"/>
 
                                 <TextBlock Text="-Operations:"       Grid.Row="5" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalOperations"   Grid.Row="5" Grid.Column="1" Margin="0,2,0,2"
+                                <TextBox   Name="txtUalOperations"   Grid.Row="5" Grid.Column="1" Margin="0,4,0,4"
                                            ToolTip="Comma-separated operation names (spaces inside names are fine). Emitted as a PowerShell array. Overrides Triage mode when set."/>
 
                                 <TextBlock Text="-MaxEventsPerFile:" Grid.Row="0" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalMaxEvents"    Grid.Row="0" Grid.Column="4" Margin="0,2,0,2" Text="50000"/>
+                                <TextBox   Name="txtUalMaxEvents"    Grid.Row="0" Grid.Column="4" Margin="0,4,0,4" Text="50000"/>
 
                                 <CheckBox  Name="cbUalSplitFiles"    Grid.Row="1" Grid.Column="3" Grid.ColumnSpan="2" Margin="10,8,0,4" Content="-SplitFiles" IsChecked="True" FontWeight="Normal"/>
                                 <CheckBox  Name="cbUalUseV1"         Grid.Row="2" Grid.Column="3" Grid.ColumnSpan="2" Margin="10,4,0,4" Content="-UseV1" FontWeight="Normal"/>
@@ -1736,7 +1782,7 @@ Add-Type -AssemblyName WindowsBase
                             </Grid>
                         </Expander>
 
-                        <Expander Header="Get-UAL (EXO classic)" FontWeight="SemiBold" Margin="0,0,0,6">
+                        <Expander Header="Get-UAL (EXO classic)" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
                             <Grid Name="gridUalClassicOpts" Margin="10,8,10,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="200"/>
@@ -1757,7 +1803,7 @@ Add-Type -AssemblyName WindowsBase
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Text="-Group:"                Grid.Row="0" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <ComboBox  Name="cmbUalClassicGroup"     Grid.Row="0" Grid.Column="1" Margin="0,2,0,2">
+                                <ComboBox  Name="cmbUalClassicGroup"     Grid.Row="0" Grid.Column="1" Margin="0,4,0,4">
                                     <ComboBoxItem Content=""/>
                                     <ComboBoxItem Content="Exchange"/>
                                     <ComboBoxItem Content="Azure"/>
@@ -1767,24 +1813,24 @@ Add-Type -AssemblyName WindowsBase
                                 </ComboBox>
 
                                 <TextBlock Text="-RecordType:"           Grid.Row="1" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalClassicRecordType" Grid.Row="1" Grid.Column="1" Margin="0,2,0,2"/>
+                                <TextBox   Name="txtUalClassicRecordType" Grid.Row="1" Grid.Column="1" Margin="0,4,0,4"/>
 
                                 <TextBlock Text="-Operation:"            Grid.Row="2" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalClassicOperation" Grid.Row="2" Grid.Column="1" Margin="0,2,0,2"/>
+                                <TextBox   Name="txtUalClassicOperation" Grid.Row="2" Grid.Column="1" Margin="0,4,0,4"/>
 
                                 <TextBlock Text="-IPAddresses:"          Grid.Row="3" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalClassicIp"        Grid.Row="3" Grid.Column="1" Margin="0,2,0,2"
+                                <TextBox   Name="txtUalClassicIp"        Grid.Row="3" Grid.Column="1" Margin="0,4,0,4"
                                            ToolTip="Comma-separated client IPs"/>
 
                                 <TextBlock Text="-ObjectIDs:"            Grid.Row="4" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalClassicObjectIds" Grid.Row="4" Grid.Column="1" Margin="0,2,0,2"/>
+                                <TextBox   Name="txtUalClassicObjectIds" Grid.Row="4" Grid.Column="1" Margin="0,4,0,4"/>
 
                                 <TextBlock Text="-Interval:"             Grid.Row="0" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalClassicInterval"  Grid.Row="0" Grid.Column="4" Margin="0,2,0,2"
+                                <TextBox   Name="txtUalClassicInterval"  Grid.Row="0" Grid.Column="4" Margin="0,4,0,4"
                                            ToolTip="TimeSpan, e.g. 1.00:00:00"/>
 
                                 <TextBlock Text="-TargetEventsPerWindow:" Grid.Row="1" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalClassicTargetEvents" Grid.Row="1" Grid.Column="4" Margin="0,2,0,2"
+                                <TextBox   Name="txtUalClassicTargetEvents" Grid.Row="1" Grid.Column="4" Margin="0,4,0,4"
                                            ToolTip="Default 3000, range 1-5000"/>
 
                                 <CheckBox  Name="cbUalClassicAuditDataOnly" Grid.Row="2" Grid.Column="3" Grid.ColumnSpan="2" Margin="10,8,0,4" Content="-AuditDataOnly" FontWeight="Normal"/>
@@ -1794,7 +1840,7 @@ Add-Type -AssemblyName WindowsBase
                             </Grid>
                         </Expander>
 
-                        <Expander Header="Email  -  Get-Email / Get-Attachment / Show-Email" FontWeight="SemiBold" Margin="0,0,0,6">
+                        <Expander Header="Email  -  Get-Email / Get-Attachment / Show-Email" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
                             <Grid Name="gridEmailOpts" Margin="10,8,10,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="200"/>
@@ -1809,11 +1855,11 @@ Add-Type -AssemblyName WindowsBase
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Text="-InternetMessageId:"     Grid.Row="0" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtEmailInternetMessageId" Grid.Row="0" Grid.Column="1" Margin="0,2,0,2"
+                                <TextBox   Name="txtEmailInternetMessageId" Grid.Row="0" Grid.Column="1" Margin="0,4,0,4"
                                            ToolTip="Required by Get-Email, Get-Attachment, Show-Email"/>
 
                                 <TextBlock Text="-inputFile (Get-Email):" Grid.Row="1" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtEmailInputFile"       Grid.Row="1" Grid.Column="1" Margin="0,2,0,2"
+                                <TextBox   Name="txtEmailInputFile"       Grid.Row="1" Grid.Column="1" Margin="0,4,0,4"
                                            ToolTip="Path to .txt with multiple InternetMessageIds"/>
 
                                 <CheckBox  Name="cbEmailAttachment"        Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,8,0,4" Content="-Attachment (Get-Email)" FontWeight="Normal"/>
@@ -1824,7 +1870,7 @@ Add-Type -AssemblyName WindowsBase
                             </Grid>
                         </Expander>
 
-                        <Expander Header="Mail Items Accessed  -  Get-Sessions / Get-MessageIDs" FontWeight="SemiBold" Margin="0,0,0,6">
+                        <Expander Header="Mail Items Accessed  -  Get-Sessions / Get-MessageIDs" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
                             <Grid Name="gridMailItemsOpts" Margin="10,8,10,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="200"/>
@@ -1838,15 +1884,15 @@ Add-Type -AssemblyName WindowsBase
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Text="-IP:"                Grid.Row="0" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtMailItemsIp"       Grid.Row="0" Grid.Column="1" Margin="0,2,0,2"
+                                <TextBox   Name="txtMailItemsIp"       Grid.Row="0" Grid.Column="1" Margin="0,4,0,4"
                                            ToolTip="Get-Sessions and Get-MessageIDs. SINGLE IP only - the module compares it exactly against ClientIPAddress; if multiple are entered only the first is used."/>
 
                                 <TextBlock Text="-Sessions:"          Grid.Row="1" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtMailItemsSessions" Grid.Row="1" Grid.Column="1" Margin="0,2,0,2"
+                                <TextBox   Name="txtMailItemsSessions" Grid.Row="1" Grid.Column="1" Margin="0,4,0,4"
                                            ToolTip="Get-MessageIDs only"/>
 
                                 <TextBlock Text="-Download:"          Grid.Row="2" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <ComboBox  Name="cmbMailItemsDownload" Grid.Row="2" Grid.Column="1" Margin="0,2,0,2">
+                                <ComboBox  Name="cmbMailItemsDownload" Grid.Row="2" Grid.Column="1" Margin="0,4,0,4">
                                     <ComboBoxItem Content=""/>
                                     <ComboBoxItem Content="Yes"/>
                                     <ComboBoxItem Content="No"/>
@@ -1857,7 +1903,7 @@ Add-Type -AssemblyName WindowsBase
                             </Grid>
                         </Expander>
 
-                        <Expander Header="Entra Logs  -  Get-GraphEntraSignInLogs / Get-GraphEntraAuditLogs" FontWeight="SemiBold" Margin="0,0,0,6">
+                        <Expander Header="Entra Logs  -  Get-GraphEntraSignInLogs / Get-GraphEntraAuditLogs" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
                             <Grid Name="gridEntraOpts" Margin="10,8,10,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="240"/>
@@ -1870,7 +1916,7 @@ Add-Type -AssemblyName WindowsBase
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Text="-EventTypes (SignIn):"  Grid.Row="0" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtEntraEventTypes"      Grid.Row="0" Grid.Column="1" Margin="0,2,0,2"
+                                <TextBox   Name="txtEntraEventTypes"      Grid.Row="0" Grid.Column="1" Margin="0,4,0,4"
                                            ToolTip="Comma-separated. Values: All, interactiveUser, nonInteractiveUser, servicePrincipal, managedIdentity. Default: All"/>
 
                                 <CheckBox  Name="cbEntraAuditAll" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,8,0,4" Content="-All (GraphEntraAuditLogs)" FontWeight="Normal"
@@ -1881,7 +1927,7 @@ Add-Type -AssemblyName WindowsBase
                             </Grid>
                         </Expander>
 
-                        <Expander Header="Identity  -  Get-MFA / Get-AllRoleActivity" FontWeight="SemiBold" Margin="0,0,0,6">
+                        <Expander Header="Identity  -  Get-MFA / Get-AllRoleActivity" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
                             <Grid Name="gridIdentityOpts" Margin="10,8,10,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -1900,7 +1946,7 @@ Add-Type -AssemblyName WindowsBase
                             </Grid>
                         </Expander>
 
-                        <Expander Header="Security  -  Get-SecureScore / Get-SecurityAlerts" FontWeight="SemiBold" Margin="0,0,0,6">
+                        <Expander Header="Security  -  Get-SecureScore / Get-SecurityAlerts" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
                             <Grid Name="gridSecurityOpts" Margin="10,8,10,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="200"/>
@@ -1918,7 +1964,7 @@ Add-Type -AssemblyName WindowsBase
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Text="SecureScore -Category:"  Grid.Row="0" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <ComboBox  Name="cmbSecScoreCategory"      Grid.Row="0" Grid.Column="1" Margin="0,2,0,2">
+                                <ComboBox  Name="cmbSecScoreCategory"      Grid.Row="0" Grid.Column="1" Margin="0,4,0,4">
                                     <ComboBoxItem Content=""/>
                                     <ComboBoxItem Content="All"/>
                                     <ComboBoxItem Content="Identity"/>
@@ -1929,7 +1975,7 @@ Add-Type -AssemblyName WindowsBase
                                 </ComboBox>
 
                                 <TextBlock Text="SecureScore -Service:"   Grid.Row="1" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
-                                <ComboBox  Name="cmbSecScoreService"       Grid.Row="1" Grid.Column="1" Margin="0,2,0,2">
+                                <ComboBox  Name="cmbSecScoreService"       Grid.Row="1" Grid.Column="1" Margin="0,4,0,4">
                                     <ComboBoxItem Content=""/>
                                     <ComboBoxItem Content="All"/>
                                     <ComboBoxItem Content="Exchange"/>
@@ -1939,7 +1985,7 @@ Add-Type -AssemblyName WindowsBase
 
                                 <TextBlock Text="SecureScore -StatusFilter:" Grid.Row="2" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"
                                            ToolTip="Leave blank to include all statuses."/>
-                                <ComboBox  Name="cmbSecScoreStatus"        Grid.Row="2" Grid.Column="1" Margin="0,2,0,2"
+                                <ComboBox  Name="cmbSecScoreStatus"        Grid.Row="2" Grid.Column="1" Margin="0,4,0,4"
                                            ToolTip="Leave blank to include all statuses.">
                                     <ComboBoxItem Content=""/>
                                     <ComboBoxItem Content="AtRisk"/>
@@ -1949,14 +1995,14 @@ Add-Type -AssemblyName WindowsBase
                                 </ComboBox>
 
                                 <TextBlock Text="SecurityAlerts -AlertId:" Grid.Row="0" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtSecAlertId"            Grid.Row="0" Grid.Column="4" Margin="0,2,0,2"/>
+                                <TextBox   Name="txtSecAlertId"            Grid.Row="0" Grid.Column="4" Margin="0,4,0,4"/>
 
                                 <TextBlock Text="SecurityAlerts -DaysBack:" Grid.Row="1" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtSecAlertDaysBack"      Grid.Row="1" Grid.Column="4" Margin="0,2,0,2"
+                                <TextBox   Name="txtSecAlertDaysBack"      Grid.Row="1" Grid.Column="4" Margin="0,4,0,4"
                                            ToolTip="Default 90"/>
 
                                 <TextBlock Text="SecurityAlerts -Filter:"  Grid.Row="2" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtSecAlertFilter"        Grid.Row="2" Grid.Column="4" Margin="0,2,0,2"/>
+                                <TextBox   Name="txtSecAlertFilter"        Grid.Row="2" Grid.Column="4" Margin="0,4,0,4"/>
 
                                 <TextBlock Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="5" Margin="0,12,0,0" TextWrapping="Wrap" FontWeight="Normal"
                                            Text="Options for Get-SecureScore and Get-SecurityAlerts."/>
@@ -1971,9 +2017,9 @@ Add-Type -AssemblyName WindowsBase
                 <StackPanel Margin="12">
                     <TextBlock Text="Optional investigation metadata" FontSize="16" FontWeight="SemiBold"/>
                     <TextBlock Text="Case reference" Margin="0,12,0,4"/>
-                    <TextBox Name="txtReportCase" MaxLength="200"/>
+                    <TextBox Name="txtReportCase" MaxLength="200" Width="420" MaxWidth="420" HorizontalAlignment="Left" MinHeight="28"/>
                     <TextBlock Text="Examiner" Margin="0,12,0,4"/>
-                    <TextBox Name="txtReportExaminer" MaxLength="200"/>
+                    <TextBox Name="txtReportExaminer" MaxLength="200" Width="420" MaxWidth="420" HorizontalAlignment="Left" MinHeight="28"/>
                     <TextBlock Text="Each collection phase writes HTML and JSON summaries. Reports contain requested filters and investigation metadata; handle as sensitive case material. Raw exception messages are excluded. Reports do not certify evidence completeness or integrity." TextWrapping="Wrap" Margin="0,12,0,0"/>
                 </StackPanel>
             </TabItem>
@@ -1984,14 +2030,27 @@ Add-Type -AssemblyName WindowsBase
                         <TextBlock Text="Local checks do not change tenant settings. Optional cloud checks use the selected certificate and read-only queries. The output test creates and removes a unique local probe file." TextWrapping="Wrap" Margin="0,4,0,8"/>
                         <StackPanel Orientation="Horizontal">
                             <CheckBox Name="cbHealthCloud" Content="Include Graph and Exchange Online checks" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <Button Name="btnHealthCheck" Content="Run Health Check" Width="150"/>
+                            <Button Name="btnHealthCheck" Style="{StaticResource PrimaryAction}" Content="Run Health Check" Width="150"/>
                         </StackPanel>
                         <TextBlock Name="txtHealthSummary" Text="Not checked" TextWrapping="Wrap" Margin="0,8,0,4"/>
                     </StackPanel>
                     <DataGrid Name="gridHealthResults" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column" ScrollViewer.VerticalScrollBarVisibility="Auto">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Check" Binding="{Binding Check}" Width="180"/>
-                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110"/>
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="Padding" Value="5,2"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Status}" Value="PASS"><Setter Property="Foreground" Value="#166534"/><Setter Property="Background" Value="#DCFCE7"/></DataTrigger>
+                                            <DataTrigger Binding="{Binding Status}" Value="WARN"><Setter Property="Foreground" Value="#854D0E"/><Setter Property="Background" Value="#FEF3C7"/></DataTrigger>
+                                            <DataTrigger Binding="{Binding Status}" Value="FAIL"><Setter Property="Foreground" Value="#991B1B"/><Setter Property="Background" Value="#FEE2E2"/></DataTrigger>
+                                            <DataTrigger Binding="{Binding Status}" Value="UNVERIFIED"><Setter Property="Foreground" Value="#374151"/><Setter Property="Background" Value="#E5E7EB"/></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
                             <DataGridTextColumn Header="Detail" Binding="{Binding Detail}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>
@@ -2001,7 +2060,7 @@ Add-Type -AssemblyName WindowsBase
             <TabItem Header="M.E.G Setup">
                 <Grid Margin="0,8,0,0">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="440"/>
+                        <ColumnDefinition Width="250"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
@@ -2025,13 +2084,24 @@ Add-Type -AssemblyName WindowsBase
                     </GroupBox>
 
                     <DockPanel Grid.Column="1">
-                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,6,6,6">
+                        <WrapPanel DockPanel.Dock="Top" Margin="0,6,6,6">
                             <Button Name="btnSetupCheck"     Content="Check for Updates"  Width="140" Margin="0,0,6,0"/>
                             <Button Name="btnSetupInstall"   Content="Install Selected"   Width="140" Margin="0,0,6,0"/>
                             <Button Name="btnSetupUpdate"    Content="Update Selected"    Width="140" Margin="0,0,6,0"/>
                             <Button Name="btnSetupUninstall" Content="Uninstall Selected" Width="140" Margin="0,0,6,0"/>
-                        </StackPanel>
-                        <GroupBox Header="Setup Commands">
+                        </WrapPanel>
+                        <GroupBox DockPanel.Dock="Top" Header="Module status (last check)" Margin="0,0,0,6">
+                            <DataGrid Name="gridSetupStatus" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column" MaxHeight="175" MinHeight="110">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Module" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="Installed" Binding="{Binding Installed}" Width="90"/>
+                                    <DataGridTextColumn Header="Scope" Binding="{Binding Scope}" Width="85"/>
+                                    <DataGridTextColumn Header="Latest" Binding="{Binding Latest}" Width="80"/>
+                                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="135"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </GroupBox>
+                        <GroupBox Header="Setup activity / diagnostics">
                             <TextBox Name="txtSetupCommands"
                                      Margin="6"
                                      AcceptsReturn="True"
@@ -2044,12 +2114,29 @@ Add-Type -AssemblyName WindowsBase
                     </DockPanel>
                 </Grid>
             </TabItem>
+            <TabItem Header="About">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="16" MaxWidth="760" HorizontalAlignment="Left">
+                        <TextBlock Text="M.E.G. - Microsoft Extractor GUI" FontSize="22" FontWeight="SemiBold"/>
+                        <TextBlock Name="txtAboutVersion" Margin="0,4,0,12" Foreground="#287CA5"/>
+                        <TextBlock Text="Windows front-end for Microsoft 365 incident response and forensic collection." TextWrapping="Wrap"/>
+                        <TextBlock Text="Project and developer" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                        <TextBlock Text="Michael Waski (mwaski) - independent project." TextWrapping="Wrap"/>
+                        <TextBlock Text="https://github.com/mwaski/Microsoft-Extractor-GUI" TextWrapping="Wrap"/>
+                        <TextBlock Text="Collection engine" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                        <TextBlock Text="Microsoft-Extractor-Suite by Invictus-IR and its contributors. M.E.G. is an independent front-end, not an official Microsoft or Invictus-IR product." TextWrapping="Wrap"/>
+                        <TextBlock Text="https://github.com/invictus-ir/Microsoft-Extractor-Suite" TextWrapping="Wrap"/>
+                        <TextBlock Text="Important limitations" FontWeight="SemiBold" Margin="0,16,0,4"/>
+                        <TextBlock Text="Automated checks do not establish live tenant compatibility, evidence completeness or source integrity. Review permissions and organizational authorization before setup. Builds are unsigned; verify the published software checksum." TextWrapping="Wrap"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
         </TabControl>
 
         <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
-            <Button Name="btnInstall" Content="Install / Setup Tenant" Width="170" Margin="0,0,10,0"/>
-            <Button Name="btnBuild" Content="Build Commands" Width="200" Margin="0,0,10,0"/>
-            <Button Name="btnExecute" Content="Execute" Width="100" Margin="0,0,10,0"/>
+            <Button Name="btnInstall" Style="{StaticResource PrimaryAction}" Content="Install / Setup Tenant" Width="170" Margin="0,0,10,0"/>
+            <Button Name="btnBuild" Style="{StaticResource PrimaryAction}" Content="Build Commands" Width="200" Margin="0,0,10,0"/>
+            <Button Name="btnExecute" Style="{StaticResource PrimaryAction}" Content="Execute" Width="100" Margin="0,0,10,0"/>
             <Button Name="btnExit" Content="Exit" Width="80"/>
         </StackPanel>
 
@@ -2069,6 +2156,8 @@ $reader = New-Object System.Xml.XmlNodeReader $xaml
 try {
     $window = [Windows.Markup.XamlReader]::Load($reader)
     $window.Title = "M.E.G. - Microsoft Extractor GUI v$script:MegVersion"
+    $window.FindName('txtBrandVersion').Text = "v$script:MegVersion"
+    $window.FindName('txtAboutVersion').Text = "Version $script:MegVersion"
 }
 catch {
     Write-Host "Failed to load XAML: $($_.Exception.Message)" -ForegroundColor Red
@@ -3131,7 +3220,7 @@ function Format-StagedCommand {
     [void]$sb.AppendLine("        if (-not `$megOutput.EnumerationComplete) { `$script:m365Failures += 'Output enumeration incomplete' }")
     [void]$sb.AppendLine("        if (`$script:megCommandResults.Count -lt $plannedCount) { `$script:m365Failures += 'Not all planned commands attempted' }")
     [void]$sb.AppendLine("        `$megEnd = [datetime]::UtcNow")
-    [void]$sb.AppendLine("        `$megReport = [ordered]@{ SchemaVersion = 1; ToolVersion = '0.1.6'; CollectionId = `$runStamp; Phase = '$Phase'; CaseReference = $(Format-MegLiteral (Protect-MegReportText $CaseReference)); Examiner = $(Format-MegLiteral (Protect-MegReportText $Examiner)); ConfiguredTenantId = $(Format-MegLiteral ([string]$controls.txtTenantId.Text)); ConfiguredAppId = $(Format-MegLiteral ([string]$controls.txtAppId.Text)); StartedUtc = `$megPhaseStart.ToString('o'); EndedUtc = `$megEnd.ToString('o'); DurationSeconds = [math]::Round((`$megEnd - `$megPhaseStart).TotalSeconds,3); Runtime = `$PSVersionTable.PSVersion.ToString(); Modules = @(Get-Module | ForEach-Object { [pscustomobject]@{ Name = `$_.Name; Version = `$_.Version.ToString() } }); PlannedCommandCount = $plannedCount; NotAttemptedCount = [math]::Max(0, $plannedCount - `$script:megCommandResults.Count); Commands = @(`$script:megCommandResults); Failures = @(`$script:m365Failures | ForEach-Object { Protect-MegReportText `$_ }); Output = `$megOutput; StagingRemains = (Test-Path -LiteralPath `$stagingDir); Status = if (`$script:m365Failures.Count -or -not `$megOutput.EnumerationComplete -or `$script:megCommandResults.Count -lt $plannedCount) { 'IncompleteOrErrors' } else { 'NoReportedErrors' }; Completeness = 'Not independently verified'; Integrity = 'Not assessed' }")
+    [void]$sb.AppendLine("        `$megReport = [ordered]@{ SchemaVersion = 1; ToolVersion = '$script:MegVersion'; CollectionId = `$runStamp; Phase = '$Phase'; CaseReference = $(Format-MegLiteral (Protect-MegReportText $CaseReference)); Examiner = $(Format-MegLiteral (Protect-MegReportText $Examiner)); ConfiguredTenantId = $(Format-MegLiteral ([string]$controls.txtTenantId.Text)); ConfiguredAppId = $(Format-MegLiteral ([string]$controls.txtAppId.Text)); StartedUtc = `$megPhaseStart.ToString('o'); EndedUtc = `$megEnd.ToString('o'); DurationSeconds = [math]::Round((`$megEnd - `$megPhaseStart).TotalSeconds,3); Runtime = `$PSVersionTable.PSVersion.ToString(); Modules = @(Get-Module | ForEach-Object { [pscustomobject]@{ Name = `$_.Name; Version = `$_.Version.ToString() } }); PlannedCommandCount = $plannedCount; NotAttemptedCount = [math]::Max(0, $plannedCount - `$script:megCommandResults.Count); Commands = @(`$script:megCommandResults); Failures = @(`$script:m365Failures | ForEach-Object { Protect-MegReportText `$_ }); Output = `$megOutput; StagingRemains = (Test-Path -LiteralPath `$stagingDir); Status = if (`$script:m365Failures.Count -or -not `$megOutput.EnumerationComplete -or `$script:megCommandResults.Count -lt $plannedCount) { 'IncompleteOrErrors' } else { 'NoReportedErrors' }; Completeness = 'Not independently verified'; Integrity = 'Not assessed' }")
     [void]$sb.AppendLine("        Write-MegCollectionReport -Path `$finalDir -Report `$megReport")
     [void]$sb.AppendLine("    } catch {")
     [void]$sb.AppendLine("        `$script:m365Failures += 'Collection report generation failed'")
@@ -3365,6 +3454,23 @@ function Invoke-ModuleUninstall {
     }
 }
 
+function ConvertTo-MegModuleStatusRow {
+    param([hashtable]$Status)
+    [pscustomobject]@{
+        Name = [string]$Status.Name
+        Installed = if ($Status.HighestInstalled) { [string]$Status.HighestInstalled } else { 'Not detected' }
+        Scope = if ($Status.Scope) { [string]$Status.Scope } else { '-' }
+        Latest = if ($Status.Latest) { [string]$Status.Latest } else { 'Unknown' }
+        Status = switch ($Status.Status) {
+            'Current' { 'Current' }
+            'UpdateAvailable' { 'Update available' }
+            'NotInstalled' { 'Not detected' }
+            'GalleryUnreachable' { 'Gallery unreachable' }
+            default { 'Unverified' }
+        }
+    }
+}
+
 function Invoke-SetupAction {
     param([ValidateSet('Install','Update','Uninstall','Check')][string]$Action)
 
@@ -3407,10 +3513,11 @@ function Invoke-SetupAction {
 
     # The worker runspace does not inherit script functions - ship definitions
     $helpers = @{}
-    foreach ($h in @('Get-GraphSubmoduleName','Get-ModuleUpdateStatus','Remove-OldModuleVersion','Invoke-ModuleUpdate','Invoke-ModuleUninstall')) {
+    foreach ($h in @('Get-GraphSubmoduleName','Get-ModuleUpdateStatus','Remove-OldModuleVersion','Invoke-ModuleUpdate','Invoke-ModuleUninstall','ConvertTo-MegModuleStatusRow')) {
         $helpers[$h] = (Get-Command $h -CommandType Function).Definition
     }
 
+    $controls.gridSetupStatus.ItemsSource = $null
     $controls.txtSetupCommands.Text = "# M.E.G Setup - $Action starting..."
     Set-Status "M.E.G Setup: $Action running..."
 
@@ -3472,6 +3579,7 @@ function Invoke-SetupAction {
             }
             $Sync.Log = $log.ToString()
 
+            $statusRows = @()
             foreach ($item in $TaskArgs.Items) {
                 $name = $item.Name
                 $Sync.Status = "M.E.G Setup: $Action $name..."
@@ -3494,6 +3602,7 @@ function Invoke-SetupAction {
                                 'Uninstall' { Invoke-ModuleUninstall -Name $name -Log $log }
                                 'Check' {
                                     $s = Get-ModuleUpdateStatus -Name $name
+                                    $statusRows += ConvertTo-MegModuleStatusRow -Status $s
                                     $installedDesc = 'not installed'
                                     if ($s.Status -ne 'NotInstalled') {
                                         $installedDesc = "installed $($s.HighestInstalled) ($($s.Scope))"
@@ -3562,6 +3671,9 @@ function Invoke-SetupAction {
                 }
                 catch {
                     [void]$log.AppendLine("[FAIL] $name : $($_.Exception.Message)")
+                    if ($Action -eq 'Check' -and -not @($statusRows | Where-Object { $_.Name -eq $name }).Count) {
+                        $statusRows += [pscustomobject]@{ Name = $name; Installed = 'Unknown'; Scope = 'Unknown'; Latest = 'Unknown'; Status = 'Check failed' }
+                    }
                 }
                 $Sync.Log = $log.ToString()
             }
@@ -3569,7 +3681,7 @@ function Invoke-SetupAction {
             [void]$log.AppendLine('')
             [void]$log.AppendLine('# Done.')
             $Sync.Log = $log.ToString()
-            $Sync.Result = @{ Action = $Action }
+            $Sync.Result = @{ Action = $Action; Rows = @($statusRows) }
             $Sync.Done = $true
         } `
         -OnProgress {
@@ -3591,6 +3703,7 @@ function Invoke-SetupAction {
                 Set-Status ''
             }
             else {
+                if ($Sync.Result -and $Sync.Result.Action -eq 'Check') { $controls.gridSetupStatus.ItemsSource = @($Sync.Result.Rows) }
                 $actionLabel = if ($Sync.Result -and $Sync.Result.Action) { $Sync.Result.Action } else { 'action' }
                 Set-Status "M.E.G Setup: $actionLabel complete."
             }
@@ -4233,6 +4346,13 @@ function Remove-StaleTempScript {
             Where-Object { $_.LastWriteTime -lt $cutoff } |
             ForEach-Object { if ($PSCmdlet.ShouldProcess($_.FullName, "Remove stale temporary script")) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue } }
     }
+}
+
+# Keep new validation messages visible even when the user collapsed the panel.
+foreach ($name in 'txtErrors','txtWarnings') {
+    $controls[$name].Add_TextChanged({
+        if (-not [string]::IsNullOrWhiteSpace($this.Text)) { $controls.expValidation.IsExpanded = $true }
+    })
 }
 
 # ----------------------------------------

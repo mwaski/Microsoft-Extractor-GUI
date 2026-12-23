@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition','Protect-MegReportText','Get-MegReportOutput','Write-MegCollectionReport'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition','Protect-MegReportText','Get-MegReportOutput','Write-MegCollectionReport','ConvertTo-MegModuleStatusRow'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -807,5 +807,89 @@ Describe 'Collection report helpers' {
         foreach ($name in 'txtReportCase','txtReportExaminer') {
             $layout.SelectSingleNode("//*[@Name='$name']") | Should -Not -BeNullOrEmpty
         }
+    }
+}
+
+Describe 'Branding and release documentation' {
+    It 'contains an embedded window icon and version display controls' {
+        $literal = $script:xamlAst.Right.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $false)
+        [xml]$layout = $literal.Value
+        $layout.SelectSingleNode("//*[local-name()='Window.Icon']") | Should -Not -BeNullOrEmpty
+        $layout.SelectSingleNode("//*[@Name='txtBrandVersion']") | Should -Not -BeNullOrEmpty
+        $layout.SelectSingleNode("//*[@Name='txtAboutVersion']") | Should -Not -BeNullOrEmpty
+        $layout.SelectSingleNode("//*[local-name()='TabItem' and @Header='About']") | Should -Not -BeNullOrEmpty
+    }
+    It 'uses the application version for generated collection report metadata' {
+        $script:ast.Extent.Text | Should -Match 'ToolVersion = ''\$script:MegVersion'''
+    }
+    It 'includes the operational guides and upstream attribution' {
+        $root = Split-Path $PSScriptRoot -Parent
+        foreach ($relative in 'README.md','CHANGELOG.md','docs/QUICK-START.md','docs/USER-GUIDE.md','docs/TROUBLESHOOTING.md','docs/RELEASE-READINESS.md') {
+            Test-Path -LiteralPath (Join-Path $root $relative) -PathType Leaf | Should -BeTrue
+        }
+        Get-Content -LiteralPath (Join-Path $root 'README.md') -Raw | Should -Match 'github.com/invictus-ir/Microsoft-Extractor-Suite'
+    }
+    It 'generates a multi-resolution ICO with valid PNG frame offsets' {
+        $root = Split-Path $PSScriptRoot -Parent
+        $icon = Join-Path $TestDrive 'meg-test.ico'
+        & (Join-Path $root 'tools/New-MegIcon.ps1') -Path $icon
+        $data = [IO.File]::ReadAllBytes($icon)
+        [BitConverter]::ToUInt16($data,0) | Should -Be 0
+        [BitConverter]::ToUInt16($data,2) | Should -Be 1
+        $count = [BitConverter]::ToUInt16($data,4)
+        $count | Should -Be 7
+        for ($i = 0; $i -lt $count; $i++) {
+            $entry = 6 + 16 * $i
+            $length = [BitConverter]::ToUInt32($data,$entry + 8)
+            $offset = [BitConverter]::ToUInt32($data,$entry + 12)
+            $offset | Should -BeGreaterOrEqual (6 + 16 * $count)
+            ($offset + $length) | Should -BeLessOrEqual $data.Length
+            [BitConverter]::ToString($data,[int]$offset,8) | Should -BeExactly '89-50-4E-47-0D-0A-1A-0A'
+        }
+    }
+}
+
+Describe 'Final GUI refinements' {
+    BeforeAll {
+        $literal = $script:xamlAst.Right.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $false)
+        [xml]$script:refinedLayout = $literal.Value
+    }
+    It 'keeps About last and preserves the validation controls within an expander' {
+        $tabs = @($script:refinedLayout.SelectNodes("//*[local-name()='TabControl' and @Name='tabMain']/*[local-name()='TabItem']"))
+        $tabs.Count | Should -Be 7
+        $tabs[-1].Header | Should -BeExactly 'About'
+        $panel = $script:refinedLayout.SelectSingleNode("//*[local-name()='Expander' and @Name='expValidation']")
+        $panel | Should -Not -BeNullOrEmpty
+        $panel.SelectSingleNode(".//*[@Name='txtErrors']") | Should -Not -BeNullOrEmpty
+        $panel.SelectSingleNode(".//*[@Name='txtWarnings']") | Should -Not -BeNullOrEmpty
+    }
+    It 'defines distinct health status colors without removing status text' {
+        $grid = $script:refinedLayout.SelectSingleNode("//*[@Name='gridHealthResults']")
+        $triggers = @($grid.SelectNodes(".//*[local-name()='DataTrigger']"))
+        $triggers.Count | Should -Be 4
+        foreach ($status in 'PASS','WARN','FAIL','UNVERIFIED') {
+            $grid.SelectSingleNode(".//*[local-name()='DataTrigger' and @Value='$status']") | Should -Not -BeNullOrEmpty
+        }
+    }
+    It 'retains the setup diagnostics and exposes a read-only module table' {
+        $grid = $script:refinedLayout.SelectSingleNode("//*[@Name='gridSetupStatus']")
+        $grid.IsReadOnly | Should -BeExactly 'True'
+        @($grid.SelectNodes(".//*[local-name()='DataGridTextColumn']")).Count | Should -Be 5
+        $script:refinedLayout.SelectSingleNode("//*[@Name='txtSetupCommands']") | Should -Not -BeNullOrEmpty
+    }
+    It 'does not imply an installed module is current when gallery lookup fails' {
+        $row = ConvertTo-MegModuleStatusRow -Status @{Name='Microsoft.Graph'; HighestInstalled='2.42.0'; Scope='AllUsers'; Status='GalleryUnreachable'; Latest=$null}
+        $row.Installed | Should -BeExactly '2.42.0'
+        $row.Scope | Should -BeExactly 'AllUsers'
+        $row.Latest | Should -BeExactly 'Unknown'
+        $row.Status | Should -BeExactly 'Gallery unreachable'
+    }
+    It 'distinguishes missing modules from available updates' {
+        $missing = ConvertTo-MegModuleStatusRow -Status @{Name='Microsoft.Graph.Beta'; Status='NotInstalled'}
+        $missing.Installed | Should -BeExactly 'Not detected'
+        $missing.Status | Should -BeExactly 'Not detected'
+        $update = ConvertTo-MegModuleStatusRow -Status @{Name='Example'; HighestInstalled='1.0'; Latest='2.0'; Status='UpdateAvailable'}
+        $update.Latest | Should -BeExactly '2.0'
+        $update.Status | Should -BeExactly 'Update available'
     }
 }
