@@ -30,7 +30,7 @@ Collections include Entra audit and sign-in logs, users, groups, devices, MFA, r
 
 ## Downloads and requirements
 
-Use a published [release](https://github.com/mwaski/Microsoft-Extractor-GUI/releases) if available, or a successful [Actions build](https://github.com/mwaski/Microsoft-Extractor-GUI/actions) for testing. No public release is implied by a successful build. Builds are unsigned Windows x64 executables. Verify the software checksum before use; see the quick-start guide.
+Use a published [release](https://github.com/mwaski/Microsoft-Extractor-GUI/releases) if available, or a successful [Actions build](https://github.com/mwaski/Microsoft-Extractor-GUI/actions) for testing. No public release is implied by a successful build. Builds are unsigned Windows x64 executables. Keep LICENSE.txt and THIRD-PARTY-NOTICES.txt with the executable, and verify all three payload checksums before use; see the quick-start guide. Original M.E.G. code is [MIT licensed](LICENSE); bundled PS2EXE hosting code has separate terms in [third-party notices](THIRD-PARTY-NOTICES.txt).
 
 Windows PowerShell 5.1 hosts the GUI. PowerShell 7 is strongly recommended for Graph UAL collection. Required modules include Microsoft-Extractor-Suite, Microsoft.Graph and ExchangeOnlineManagement; the Setup tab also offers Microsoft.Graph.Beta. Use a separate authorized test tenant before production deployment. Review the permission audit before granting access.
 
