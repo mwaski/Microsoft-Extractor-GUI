@@ -115,7 +115,8 @@ jobs:
             $hash = Get-FileHash -LiteralPath (Join-Path build $name) -Algorithm SHA256
             "$($hash.Hash.ToLowerInvariant())  $name"
           }
-          $lines | Out-File '.\build\SHA256SUMS.txt' -Encoding ascii
+          # Use LF explicitly for cross-platform manifest parsing.
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path build).Path 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"), [Text.Encoding]::ASCII)
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
