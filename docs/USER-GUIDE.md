@@ -12,6 +12,8 @@ Graph UAL supports a custom search name (letters, digits, underscores or hyphens
 
 Existing command options: OAuth permission switches select delegated or application permission records (both blank collects both); they do not change authentication. Get-Email offers EML (default) or TXT, independent of the global output format. Get-Sessions and Get-MessageIDs require their own start and end UTC dates and accept Yes/No output; Download is a separate Get-MessageIDs switch. Upstream Mail Items Accessed searches request at most 5000 records per search, so verify completeness separately. Get-MessageIDs does not accept a user filter. Admin and Mailbox audit logs have an optional separate UTC date range and independent decimal-minute intervals (blank preserves module defaults); Show-MailboxRules honors global UserIds and LogLevel. Graph Entra audit and sign-in logs accept JSON or SOF-ELK; Mailbox audit does not accept JSONL. Unsupported global formats are omitted with a warning. Output staging and authentication remain unchanged.
 
+License compatibility (Graph Roles & Licenses) runs Get-LicenseCompatibility with existing Graph authentication. Its SKU and service-plan heuristics are informational; review console and logs, not a dedicated evidence export. See [command compatibility review](COMMAND-COMPATIBILITY.md) for excluded commands and limitations.
+
 Build Commands creates the preview; rebuild after changing filters, selections or identity. Execute runs the last generated commands in separate Graph/Exchange windows when both are present. A changed tenant, application, certificate, domain or output requires rebuilding. Graph prefers PowerShell 7 when discovered; Exchange uses Windows PowerShell. Review both windows independently.
 
 ## Readiness
