@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.2.3'
+$script:MegVersion = '0.2.4'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.2.3"
+$ScriptVersion = "0.2.4"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -1601,6 +1601,7 @@ Add-Type -AssemblyName WindowsBase
                                     <CheckBox Name="cbPIMAssignments"     Content="PIMAssignments (Get-PIMAssignments)"/>
                                     <CheckBox Name="cbLicenses"           Content="LicensesByUser (Get-LicensesByUser)"/>
                                     <CheckBox Name="cbAllLicenses"        Content="Licenses (Get-Licenses)"/>
+                                    <CheckBox Name="cbLicenseCompatibility" Content="License compatibility (informational)" ToolTip="Get-LicenseCompatibility: reports upstream SKU/service-plan heuristics. Not proof of effective licensing, retention or permissions."/>
 
                                     <TextBlock Text="Graph - Logs" FontWeight="SemiBold" Margin="0,8,0,4"/>
                                     <CheckBox Name="cbGraphAudit"         Content="GraphEntraAuditLogs (Get-GraphEntraAuditLogs)"/>
@@ -2260,6 +2261,7 @@ $graphCommands = [ordered]@{
     cbPIMAssignments    = 'Get-PIMAssignments'
     cbLicenses          = 'Get-LicensesByUser'
     cbAllLicenses       = 'Get-Licenses'
+    cbLicenseCompatibility = 'Get-LicenseCompatibility'
     cbGraphAudit        = 'Get-GraphEntraAuditLogs'
     cbGraphSignin       = 'Get-GraphEntraSignInLogs'
     cbMailboxRulesGraph = 'Get-MailboxRulesGraph'
@@ -2701,6 +2703,7 @@ $script:cmdletCapabilities = @{
     'Get-AllRoleActivity'           = @('Encoding','LogLevel')
     'Get-PIMAssignments'            = @('Encoding','LogLevel')
     'Get-Licenses'                  = @('LogLevel')
+    'Get-LicenseCompatibility'     = @('LogLevel')
     'Get-LicensesByUser'            = @('LogLevel')
     'Get-OAuthPermissionsGraph'     = @('Encoding','LogLevel')
     'Get-GraphEntraAuditLogs'       = @('Encoding','LogLevel','Output','MergeOutput','UserIds')
@@ -3167,6 +3170,9 @@ function Get-CommandText {
                 catch { $errs += "$($auditInput.Cmd): interval must be decimal minutes between 0.1 and 525600." }
             }
         }
+    }
+    if ($graphSelected -contains 'Get-LicenseCompatibility') {
+        $warns += 'License compatibility is informational: upstream SKU and service-plan heuristics do not establish actual per-user entitlements, retention or collection access. Review the console and logs.'
     }
     $selectedOutput = $controls.cmbGlobalOutput.SelectedItem.Content
     foreach ($selectedCmd in @($graphSelected) + @($exoSelected)) {
