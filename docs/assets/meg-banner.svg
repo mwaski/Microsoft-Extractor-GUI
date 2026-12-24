@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
+<title id="title">M.E.G. — Microsoft Extractor GUI</title><desc id="desc">Microsoft 365 forensic collection for Windows; shield and magnifying glass on a navy background.</desc>
+<rect width="1200" height="320" rx="24" fill="#10243a"/>
+<path d="M145 48 L228 78 V148 Q228 226 145 274 Q62 226 62 148 V78 Z" fill="#153d56" stroke="#52cce9" stroke-width="7"/>
+<circle cx="135" cy="131" r="40" fill="none" stroke="#52cce9" stroke-width="13"/>
+<path d="M165 161 L194 190" stroke="#52cce9" stroke-width="15" stroke-linecap="round"/>
+<g font-family="Arial, Helvetica, sans-serif"><text x="294" y="127" font-size="88" font-weight="700" letter-spacing="12" fill="#fff">M.E.G.</text>
+<text x="298" y="183" font-size="34" font-weight="600" letter-spacing="2" fill="#d3e5ef">MICROSOFT EXTRACTOR GUI</text>
+<text x="299" y="234" font-size="29" fill="#52cce9">Microsoft 365 forensic collection</text></g>
+</svg>
