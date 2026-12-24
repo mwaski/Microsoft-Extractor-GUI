@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition','Protect-MegReportText','Get-MegReportOutput','Write-MegCollectionReport','ConvertTo-MegModuleStatusRow'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','ConvertTo-MegUalInterval','ConvertTo-MegUalResultLimit','Get-MegUalDateTail','Get-MegUalUtcDay','Get-UalOptionFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition','Protect-MegReportText','Get-MegReportOutput','Write-MegCollectionReport','ConvertTo-MegModuleStatusRow'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -938,9 +938,63 @@ Describe 'Phase 2 collection accuracy' {
         $script:ast.Extent.Text | Should -Match 'Name="txtUalMaxEvents"[^>]*Text="250000"'
     }
     It 'routes limited Quick UAL through EXO and retains full Graph UAL' {
-        $script:ast.Extent.Text | Should -Match 'Get-QuickUALOperations -Operations .* -MaxResults 5000'
-        $script:ast.Extent.Text | Should -Match 'if \(\$ualRange -and -not \$quickUal\)'
+        $script:ast.Extent.Text | Should -Match 'Get-QuickUALOperations -Operations .* -MaxResults \$quickMax'
+        $script:ast.Extent.Text | Should -Match 'if \(\$graphUal\)'
         $script:ast.Extent.Text | Should -Match 'Add-WrappedCmdlet -Sb \$exoSb -PreviewSb \$exoPreviewSb -Label ''Quick UAL'
         $script:ast.Extent.Text | Should -Match 'Quick UAL does not support Graph IP'
+    }
+}
+
+
+Describe 'Phase 2.3 UAL parameter coverage' {
+    It 'accepts invariant decimal minutes and rejects unsafe or too-small intervals' {
+        ConvertTo-MegUalInterval '0.5' | Should -BeExactly '0.5'
+        ConvertTo-MegUalInterval '60' | Should -BeExactly '60'
+        foreach ($bad in '0','0.01','-1','1,5','1.00:00:00','1; Get-Date','999999999') {
+            { ConvertTo-MegUalInterval $bad } | Should -Throw
+        }
+    }
+    It 'enforces result limit boundaries' {
+        ConvertTo-MegUalResultLimit '1' | Should -BeExactly '1'
+        ConvertTo-MegUalResultLimit '5000' | Should -BeExactly '5000'
+        foreach ($bad in '0','5001','1.5','-2','') {
+            { ConvertTo-MegUalResultLimit $bad } | Should -Throw
+        }
+    }
+    It 'formats selected dates as UTC and includes the selected end day' {
+        $now = [datetime]::new(2026,12,24,12,0,0,[DateTimeKind]::Utc)
+        Get-MegUalUtcDay -Day ([datetime]'2026-12-01') | Should -BeExactly '2026-12-01T00:00:00Z'
+        Get-MegUalUtcDay -Day ([datetime]'2026-12-02') -End -Now $now | Should -BeExactly '2026-12-02T23:59:59Z'
+        Get-MegUalUtcDay -Day ([datetime]'2026-12-24') -End -Now $now | Should -BeExactly '2026-12-24T12:00:00Z'
+        { Get-MegUalUtcDay -Day ([datetime]'2026-12-25') -End -Now $now } | Should -Throw
+    }
+    It 'generates safe common date arguments and preserves upstream defaults when blank' {
+        Get-MegUalDateTail -Range $null | Should -BeNullOrEmpty
+        $range = @{Start='2026-12-01T00:00:00Z'; End='2026-12-02T23:59:59Z'; IsExpr=$false}
+        Get-MegUalDateTail -Range $range | Should -BeExactly " -StartDate '2026-12-01T00:00:00Z' -EndDate '2026-12-02T23:59:59Z'"
+    }
+    It 'generates Graph audit-only switch and preserves split-file settings' {
+        $controls = @{
+            txtUalIp=@{Text=''}; txtUalRecordType=@{Text=''}; txtUalObjectId=@{Text=''}
+            txtUalService=@{Text=''}; txtUalKeyword=@{Text=''}
+            txtUalMaxEvents=@{Text='250000'}; cbUalSplitFiles=@{IsChecked=$true}
+            cbUalUseV1=@{IsChecked=$false}; cbUalAuditDataOnly=@{IsChecked=$true}
+        }
+        $actual = Get-UalOptionFlag
+        $actual | Should -Match ' -MaxEventsPerFile 250000'
+        $actual | Should -Match ' -SplitFiles'
+        $actual | Should -Match ' -AuditDataOnly'
+        $controls.cbUalAuditDataOnly.IsChecked = $false
+        $controls.cbUalSplitFiles.IsChecked = $false
+        (Get-UalOptionFlag) | Should -BeNullOrEmpty
+    }
+    It 'routes classic UAL through the shared date helper' {
+        $script:ast.Extent.Text | Should -Match 'if \(\$cmd -eq ''Get-UAL''\) \{ Get-MegUalDateTail'
+    }
+    It 'supports resume without dates and rejects conflicting scope controls' {
+        $script:ast.Extent.Text | Should -Match 'Graph UAL resume: clear dates'
+        $script:ast.Extent.Text | Should -Match ' -SearchId \$\(Format-MegLiteral \$searchId\)'
+        $script:ast.Extent.Text | Should -Match 'if \(\$graphResume\)'
+        $script:ast.Extent.Text | Should -Not -Match ' -SkipDownload'
     }
 }

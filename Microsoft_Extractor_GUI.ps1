@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.2.1'
+$script:MegVersion = '0.2.2'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.2.1"
+$ScriptVersion = "0.2.2"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -1639,8 +1639,8 @@ Add-Type -AssemblyName WindowsBase
                                                     ToolTip="Optional. If left blank but Start is set, the window runs through now."/>
                                     </Grid>
                                     <TextBlock Margin="0,2,0,4" TextWrapping="Wrap" FontStyle="Italic" Foreground="#666"
-                                               Text="Precedence: Pull all (below) &gt; Start/End &gt; Last N days. Leave all blank to skip UAL."/>
-                                    <CheckBox Name="cbUalAll" Content="Pull all UAL" Margin="0,4,0,0"
+                                               Text="UTC dates: end date includes that day up to now. Pull all &gt; Start/End &gt; Last N days. Classic UAL uses these dates when selected."/>
+                                    <CheckBox Name="cbUalAll" Content="Request last 365 days" Margin="0,4,0,0"
                                               ToolTip="Pulls the maximum window most tenants retain (365 days). Tenants on Audit Standard will get back what's actually retained (typically 180 days). For longer windows on Audit Premium with retention add-ons, use the Start/End date pickers instead."/>
                                     <CheckBox Name="cbUALTriage" Content="Quick UAL triage (EXO, limited results)" Margin="0,4,0,0"
                                               ToolTip="Uses Get-QuickUALOperations via existing EXO authentication; maximum 5000 results per operation, not exhaustive. Custom operations override the preset. Uncheck for Graph UAL."/>
@@ -1776,9 +1776,22 @@ Add-Type -AssemblyName WindowsBase
                                 <CheckBox  Name="cbUalSplitFiles"    Grid.Row="1" Grid.Column="3" Grid.ColumnSpan="2" Margin="10,8,0,4" Content="-SplitFiles" IsChecked="True" FontWeight="Normal"/>
                                 <CheckBox  Name="cbUalUseV1"         Grid.Row="2" Grid.Column="3" Grid.ColumnSpan="2" Margin="10,4,0,4" Content="-UseV1" FontWeight="Normal"/>
 
+                                <CheckBox Name="cbUalAuditDataOnly" Grid.Row="3" Grid.Column="3" Grid.ColumnSpan="2" Margin="10,4,0,4" Content="-AuditDataOnly (JSON)" FontWeight="Normal" ToolTip="Removes outer audit record metadata."/>
+                                <TextBlock Text="Search name:" Grid.Row="4" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
+                                <TextBox Name="txtUalSearchName" Grid.Row="4" Grid.Column="4" Margin="0,4,0,4" ToolTip="Letters, digits, underscores or hyphens; blank generates a name."/>
+                                <TextBlock Text="Existing search ID:" Grid.Row="5" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
+                                <TextBox Name="txtUalSearchId" Grid.Row="5" Grid.Column="4" Margin="0,4,0,4" ToolTip="Existing Graph search GUID. Clear dates and filters; select original API endpoint."/>
                                 <TextBlock Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="5" Margin="0,12,0,0" TextWrapping="Wrap" FontWeight="Normal"
-                                           Text="-Output, -Encoding, and -LogLevel live on the Global Options tab. Quick UAL uses only the operations and supported global options; Graph-specific filters are not supported. Quick UAL is limited to 5000 results per operation."/>
+                                           Text="Resume uses the original search scope. AuditDataOnly removes wrapper metadata for JSON. JSONL and SOF-ELK already export AuditData upstream."/>
                             </Grid>
+                        </Expander>
+
+                        <Expander Header="Get-QuickUALOperations (EXO triage)" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
+                            <StackPanel Margin="10">
+                                <TextBlock Text="Maximum results per operation (1-5000)" FontWeight="Normal"/>
+                                <TextBox Name="txtQuickUalMaxResults" Text="5000" Width="120" HorizontalAlignment="Left" Margin="0,4,0,4"/>
+                                <TextBlock Text="Limited triage, not exhaustive acquisition." FontWeight="Normal"/>
+                            </StackPanel>
                         </Expander>
 
                         <Expander Header="Get-UAL (EXO classic)" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
@@ -1826,7 +1839,7 @@ Add-Type -AssemblyName WindowsBase
 
                                 <TextBlock Text="-Interval:"             Grid.Row="0" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
                                 <TextBox   Name="txtUalClassicInterval"  Grid.Row="0" Grid.Column="4" Margin="0,4,0,4"
-                                           ToolTip="TimeSpan, e.g. 1.00:00:00"/>
+                                           ToolTip="Initial interval in decimal minutes, e.g. 0.5 or 60. Blank uses adaptive probing."/>
 
                                 <TextBlock Text="-TargetEventsPerWindow:" Grid.Row="1" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
                                 <TextBox   Name="txtUalClassicTargetEvents" Grid.Row="1" Grid.Column="4" Margin="0,4,0,4"
@@ -2714,6 +2727,42 @@ function Get-GlobalFlag {
     $sb.ToString()
 }
 
+function ConvertTo-MegUalInterval {
+    param([string]$Value)
+    $number = [decimal]0
+    if ($Value -notmatch '^\s*[0-9]+(?:\.[0-9]+)?\s*$' -or -not [decimal]::TryParse($Value, [Globalization.NumberStyles]::Number, [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or $number -lt 0.1 -or $number -gt 525600) {
+        throw 'Interval must be between 0.1 and 525600 decimal minutes.'
+    }
+    $number.ToString([Globalization.CultureInfo]::InvariantCulture)
+}
+
+function ConvertTo-MegUalResultLimit {
+    param([string]$Value)
+    $number = [int](ConvertTo-MegPositiveInteger $Value)
+    if ($number -gt 5000) { throw 'Result limit must be between 1 and 5000.' }
+    [string]$number
+}
+
+function Get-MegUalDateTail {
+    param($Range)
+    if (-not $Range) { return '' }
+    $startArg = if ($Range.IsExpr) { $Range.Start } else { Format-MegLiteral $Range.Start }
+    $tail = " -StartDate $startArg"
+    if ($Range.End) { $tail += " -EndDate $(Format-MegLiteral $Range.End)" }
+    $tail
+}
+
+function Get-MegUalUtcDay {
+    param([datetime]$Day, [switch]$End, [datetime]$Now = [datetime]::UtcNow)
+    $utc = [datetime]::SpecifyKind($Day.Date, [DateTimeKind]::Utc)
+    if ($End) {
+        if ($utc -gt $Now) { throw 'End date cannot be in the future.' }
+        $utc = $utc.AddDays(1).AddSeconds(-1)
+        if ($utc -gt $Now) { $utc = $Now }
+    }
+    $utc.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+}
+
 function Get-CmdletOwnFlag {
     param([string]$Cmdlet)
 
@@ -2729,8 +2778,8 @@ function Get-CmdletOwnFlag {
             if ($operations.Count -gt 0)                  { [void]$sb.Append(" -Operations $(Format-PsArray $operations)") }
             if ($controls.txtUalClassicIp.Text)           { [void]$sb.Append(" -IPAddresses $(Format-MegLiteral ($controls.txtUalClassicIp.Text))") }
             if ($controls.txtUalClassicObjectIds.Text)    { [void]$sb.Append(" -ObjectIDs $(Format-MegLiteral ($controls.txtUalClassicObjectIds.Text))") }
-            if ($controls.txtUalClassicInterval.Text)     { [void]$sb.Append(" -Interval $(ConvertTo-MegPositiveInteger ($controls.txtUalClassicInterval.Text))") }
-            if ($controls.txtUalClassicTargetEvents.Text) { [void]$sb.Append(" -TargetEventsPerWindow $(ConvertTo-MegPositiveInteger ($controls.txtUalClassicTargetEvents.Text))") }
+            if ($controls.txtUalClassicInterval.Text)     { [void]$sb.Append(" -Interval $(ConvertTo-MegUalInterval ($controls.txtUalClassicInterval.Text))") }
+            if ($controls.txtUalClassicTargetEvents.Text) { [void]$sb.Append(" -TargetEventsPerWindow $(ConvertTo-MegUalResultLimit ($controls.txtUalClassicTargetEvents.Text))") }
             if ($controls.cbUalClassicAuditDataOnly.IsChecked) { [void]$sb.Append(' -AuditDataOnly') }
         }
         'Get-Email' {
@@ -2836,6 +2885,7 @@ function Get-UalOptionFlag {
     if ($controls.cbUalSplitFiles.IsChecked) { [void]$sb.Append(' -SplitFiles') }
     if ($controls.cbUalUseV1.IsChecked)      { [void]$sb.Append(' -UseV1') }
 
+    if ($controls.cbUalAuditDataOnly.IsChecked) { [void]$sb.Append(' -AuditDataOnly') }
     $sb.ToString()
 }
 
@@ -2939,6 +2989,10 @@ function Get-CommandText {
     $endDt    = $controls.dpUalEnd.SelectedDate
     $daysRaw  = if ($controls.txtUalDaysBack.Text) { $controls.txtUalDaysBack.Text.Trim() } else { '' }
     $pullAll  = [bool]$controls.cbUalAll.IsChecked
+    $searchId = $controls.txtUalSearchId.Text.Trim()
+    $searchName = $controls.txtUalSearchName.Text.Trim()
+    $graphResume = [bool]$searchId
+    $nowUtc = [datetime]::UtcNow
 
     if ($pullAll) {
         $ualRange = [pscustomobject]@{
@@ -2953,14 +3007,14 @@ function Get-CommandText {
             $errs += 'UAL: Start date required when End date is set.'
         }
         else {
-            $effectiveEnd = if ($endDt) { $endDt } else { Get-Date }
-            if ($effectiveEnd -lt $startDt) {
-                $errs += 'UAL: End date must be >= Start date.'
+            $effectiveEnd = if ($endDt) { $endDt.Date } else { $nowUtc.Date }
+            if ($effectiveEnd -lt $startDt.Date -or $startDt.Date -gt $nowUtc.Date -or $effectiveEnd -gt $nowUtc.Date) {
+                $errs += 'UAL: use ordered UTC dates no later than today.'
             }
             else {
                 $ualRange = [pscustomobject]@{
-                    Start  = $startDt.ToString("yyyy-MM-dd")
-                    End    = if ($endDt) { $endDt.ToString("yyyy-MM-dd") } else { $null }
+                    Start  = Get-MegUalUtcDay -Day $startDt
+                    End    = if ($endDt) { Get-MegUalUtcDay -Day $endDt -End -Now $nowUtc } else { $null }
                     Label  = "$($startDt.ToString('yyyyMMdd'))-$(if ($endDt) { $endDt.ToString('yyyyMMdd') } else { 'now' })"
                     IsExpr = $false
                 }
@@ -2969,8 +3023,8 @@ function Get-CommandText {
     }
     elseif ($daysRaw) {
         $n = 0
-        if (-not [int]::TryParse($daysRaw, [ref]$n) -or $n -le 0) {
-            $errs += "UAL: 'Last N days' must be a positive integer (got '$daysRaw')."
+        if (-not [int]::TryParse($daysRaw, [ref]$n) -or $n -le 0 -or $n -gt 36500) {
+            $errs += "UAL: 'Last N days' must be an integer from 1 to 36500 (got '$daysRaw')."
         }
         else {
             $ualRange = [pscustomobject]@{
@@ -2983,16 +3037,35 @@ function Get-CommandText {
     }
 
     $quickUal = [bool]$controls.cbUALTriage.IsChecked
+    $graphUal = $graphResume -or ($ualRange -and -not $quickUal)
+    if ($searchName -and $searchName -notmatch '^[A-Za-z0-9_-]{1,80}$') { $errs += 'Graph UAL: search name must contain 1-80 letters, digits, underscores or hyphens.' }
+    if ($searchName -and -not $graphUal) { $errs += 'Graph UAL search name requires a date range or existing search ID.' }
+    if ($graphResume) {
+        $parsedId = [guid]::Empty
+        if (-not [guid]::TryParseExact($searchId, 'D', [ref]$parsedId) -or $parsedId -eq [guid]::Empty) { $errs += 'Graph UAL: enter a nonempty existing search GUID.' }
+        if ($pullAll -or $startDt -or $endDt -or $daysRaw -or $quickUal -or $controls.txtGlobalUserId.Text.Trim() -or $controls.txtUalOperations.Text.Trim() -or $controls.txtUalIp.Text.Trim() -or $controls.txtUalService.Text.Trim() -or $controls.txtUalKeyword.Text.Trim() -or $controls.txtUalRecordType.Text.Trim() -or $controls.txtUalObjectId.Text.Trim()) {
+            $errs += 'Graph UAL resume: clear dates, Quick UAL and all search filters including global UserIds; existing search scope cannot be changed.'
+        }
+        $warns += 'Graph UAL resume: verify original search scope and choose the original API endpoint.'
+    }
+    if ($controls.cbUalAuditDataOnly.IsChecked) {
+        if (-not $graphUal -or $quickUal) { $errs += 'Graph AuditDataOnly requires a Graph UAL search.' }
+        $format = $controls.cmbGlobalOutput.SelectedItem.Content
+        if ($format -and $format -ne 'JSON') { $errs += 'Graph AuditDataOnly is supported as a switch for JSON output only.' }
+        $warns += 'Graph AuditDataOnly removes outer audit record metadata.'
+    }
     if ($quickUal) {
         if (-not $ualRange) { $errs += 'Quick UAL: select a date range or last N days.' }
         if ($controls.txtUalIp.Text.Trim() -or $controls.txtUalService.Text.Trim() -or $controls.txtUalKeyword.Text.Trim() -or $controls.txtUalRecordType.Text.Trim() -or $controls.txtUalObjectId.Text.Trim()) {
             $errs += 'Quick UAL does not support Graph IP, service, keyword, record type or object ID filters. Clear those filters or uncheck Quick UAL.'
         }
         if ($controls.cmbGlobalOutput.SelectedItem.Content -eq 'JSONL') { $errs += 'Quick UAL supports CSV, JSON or SOF-ELK, not JSONL.' }
-        $warns += 'Quick UAL is limited to 5000 results per operation; upstream can log errors without throwing. Review logs and use full UAL for exhaustive acquisition.'
+        try { $quickMax = ConvertTo-MegUalResultLimit $controls.txtQuickUalMaxResults.Text }
+        catch { $errs += 'Quick UAL: enter a maximum of 1-5000 results per operation.' }
+        $warns += "Quick UAL is limited to $quickMax results per operation; upstream can log errors without throwing. Review logs and use full UAL for exhaustive acquisition."
     }
 
-    if (-not $exoSelected -and -not $graphSelected -and -not $ualRange) {
+    if (-not $exoSelected -and -not $graphSelected -and -not $ualRange -and -not $graphResume) {
         $warns += 'No log collections selected.'
     }
 
@@ -3002,7 +3075,7 @@ function Get-CommandText {
     }
 
     $maxEventsRaw = $controls.txtUalMaxEvents.Text.Trim()
-    if ($ualRange -and -not $quickUal -and $controls.cbUalSplitFiles.IsChecked -and $maxEventsRaw) {
+    if ($graphUal -and $controls.cbUalSplitFiles.IsChecked -and $maxEventsRaw) {
         $maxEventsVal = 0
         if (-not [int]::TryParse($maxEventsRaw, [ref]$maxEventsVal) -or $maxEventsVal -le 0) {
             $errs += "UAL: MaxEventsPerFile must be a single positive integer (got '$maxEventsRaw')."
@@ -3011,8 +3084,14 @@ function Get-CommandText {
 
     $numericInputs = @()
     if ($exoSelected -contains 'Get-UAL') {
-        $numericInputs += @{ Label = 'UAL Interval'; Value = $controls.txtUalClassicInterval.Text }
-        $numericInputs += @{ Label = 'UAL TargetEventsPerWindow'; Value = $controls.txtUalClassicTargetEvents.Text }
+        if ($controls.txtUalClassicInterval.Text) {
+            try { $null = ConvertTo-MegUalInterval $controls.txtUalClassicInterval.Text }
+            catch { $errs += 'Classic UAL interval must be decimal minutes between 0.1 and 525600.' }
+        }
+        if ($controls.txtUalClassicTargetEvents.Text) {
+            try { $null = ConvertTo-MegUalResultLimit $controls.txtUalClassicTargetEvents.Text }
+            catch { $errs += 'Classic UAL target events must be between 1 and 5000.' }
+        }
     }
     if ($graphSelected -contains 'Get-SecurityAlerts') {
         $numericInputs += @{ Label = 'Security alerts DaysBack'; Value = $controls.txtSecAlertDaysBack.Text }
@@ -3035,7 +3114,7 @@ function Get-CommandText {
     $graphPreviewSb = New-Object System.Text.StringBuilder
     $exoPreviewSb   = New-Object System.Text.StringBuilder
 
-    if ($graphSelected.Count -gt 0 -or ($ualRange -and -not $quickUal)) {
+    if ($graphSelected.Count -gt 0 -or $graphUal) {
         $connectLine = "Connect-MgGraph -ClientId $(Format-MegLiteral $appId) -TenantId $(Format-MegLiteral $tenantId) -CertificateThumbprint $(Format-MegLiteral $thumbprint) -NoWelcome"
         [void]$graphSb.AppendLine($connectLine)
         [void]$graphSb.AppendLine('')
@@ -3058,16 +3137,18 @@ function Get-CommandText {
                 Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label $cmd -Line "$cmd$g$own"
             }
         }
-        if ($ualRange -and -not $quickUal) {
+        if ($graphUal) {
             $globalFlag = Get-GlobalFlag -Cmdlet 'Get-UALGraph'
             $ualFlags = Get-UalOptionFlag
             $customOpsList = Split-MultiValue $controls.txtUalOperations.Text -CommaOnly
             $opsTail = if ($customOpsList.Count -gt 0) { " -Operations $(Format-PsArray $customOpsList)" } else { '' }
-            $startArg = if ($ualRange.IsExpr) { $ualRange.Start } else { "$(Format-MegLiteral ($ualRange.Start))" }
-            $ualLine  = "Get-UALGraph -SearchName SearchName-UAL-$($ualRange.Label) -StartDate $startArg"
-            if ($ualRange.End) { $ualLine += " -EndDate $(Format-MegLiteral ($ualRange.End))" }
+            $label = if ($graphResume) { 'Resume-' + $searchId } else { $ualRange.Label }
+            $name = if ($searchName) { $searchName } else { 'SearchName-UAL-' + $label }
+            $ualLine = "Get-UALGraph -SearchName $(Format-MegLiteral $name)"
+            if ($graphResume) { $ualLine += " -SearchId $(Format-MegLiteral $searchId)" }
+            else { $ualLine += Get-MegUalDateTail -Range $ualRange }
             $ualLine += $globalFlag + $ualFlags + $opsTail
-            Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label "Get-UALGraph $($ualRange.Label)" -Line $ualLine
+            Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label "Get-UALGraph $label" -Line $ualLine
         }
         [void]$graphSb.AppendLine('')
         [void]$graphSb.AppendLine('Disconnect-MgGraph')
@@ -3086,7 +3167,8 @@ function Get-CommandText {
             if ($skip) { $warns += $skip; continue }
             $own = Get-CmdletOwnFlag -Cmdlet $cmd
             $caps = $script:cmdletCapabilities[$cmd]
-            $dateTail = if ($cmd -eq 'Get-MessageTraceLog' -and $userList.Count -gt 0) {
+            $dateTail = if ($cmd -eq 'Get-UAL') { Get-MegUalDateTail -Range $ualRange }
+            elseif ($cmd -eq 'Get-MessageTraceLog' -and $userList.Count -gt 0) {
                 ' -StartDate (Get-Date).AddDays(-90) -EndDate (Get-Date)'
             } else { '' }
             if ($script:cmdletUserIdsFormat[$cmd] -eq 'Single' -and $caps -contains 'UserIds' -and $userList.Count -gt 1) {
@@ -3105,9 +3187,8 @@ function Get-CommandText {
         if ($quickUal -and $ualRange) {
             $quickOps = Split-MultiValue $controls.txtUalOperations.Text -CommaOnly
             if ($quickOps.Count -eq 0) { $quickOps = Split-MultiValue $ualOperationsListText -CommaOnly }
-            $startArg = if ($ualRange.IsExpr) { $ualRange.Start } else { "$(Format-MegLiteral ($ualRange.Start))" }
-            $quickLine = "Get-QuickUALOperations -Operations $(Format-PsArray $quickOps) -StartDate $startArg -MaxResults 5000"
-            if ($ualRange.End) { $quickLine += " -EndDate $(Format-MegLiteral ($ualRange.End))" }
+            $quickLine = "Get-QuickUALOperations -Operations $(Format-PsArray $quickOps) -MaxResults $quickMax"
+            $quickLine += Get-MegUalDateTail -Range $ualRange
             $quickLine += Get-GlobalFlag -Cmdlet 'Get-QuickUALOperations'
             Add-WrappedCmdlet -Sb $exoSb -PreviewSb $exoPreviewSb -Label 'Quick UAL (limited triage; completeness unverified)' -Line $quickLine
         }
@@ -3817,7 +3898,7 @@ $controls.btnHealthCheck.Add_Click({
         Config = $config; Output = $output; Cloud = $cloud; Definitions = $healthDefs; PermissionData = $permissionData
         GraphSelected = [bool](@(Get-SelectedCommand -Map $graphCommands).Count)
         ExoSelected = [bool](@(Get-SelectedCommand -Map $exoCommands).Count -or $controls.cbUALTriage.IsChecked)
-        UalGraph = [bool](-not $controls.cbUALTriage.IsChecked -and ($controls.cbUalAll.IsChecked -or $controls.dpUalStart.SelectedDate -or $controls.dpUalEnd.SelectedDate -or $controls.txtUalDaysBack.Text.Trim()))
+        UalGraph = [bool]($controls.txtUalSearchId.Text.Trim() -or (-not $controls.cbUALTriage.IsChecked -and ($controls.cbUalAll.IsChecked -or $controls.dpUalStart.SelectedDate -or $controls.dpUalEnd.SelectedDate -or $controls.txtUalDaysBack.Text.Trim())))
     }
     # Prevent tenant selection and competing authentication/setup while the worker is active.
     Start-AsyncTask -TaskArgs $argsHealth -DisableButtons @('btnHealthCheck','cmbTenant','btnRefresh','btnTestUal','btnUninstall','btnInstall','btnBuild','btnExecute','btnSetupCheck','btnSetupInstall','btnSetupUpdate','btnSetupUninstall','txtOutputDir','cbHealthCloud') -Work {
