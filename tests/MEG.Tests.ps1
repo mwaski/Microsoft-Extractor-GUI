@@ -1082,3 +1082,26 @@ Describe 'Phase 2.5 additional compatible commands' {
         $script:ast.Extent.Text | Should -Match 'upstream SKU and service-plan heuristics do not establish actual per-user entitlements'
     }
 }
+
+
+Describe 'Phase 2.6 compatibility scan integration' {
+    It 'parses the standalone compatibility checker without errors' {
+        $path=Join-Path $PSScriptRoot 'Invoke-MesCompatibility.ps1'
+        $tokens=$null;$errors=$null
+        $null=[System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+        $errors.Count | Should -Be 0
+    }
+    It 'does not import MES or invoke generated command strings' {
+        $source=Get-Content (Join-Path $PSScriptRoot 'Invoke-MesCompatibility.ps1') -Raw
+        $source | Should -Not -Match '(?im)^\s*Import-Module\b'
+        $source | Should -Not -Match '(?im)^\s*Invoke-Expression\b'
+        $source | Should -Match 'SafeGetValue'
+        $source | Should -Match 'Get-CommandText'
+    }
+    It 'pins upstream source and preserves the existing CI permission policy' {
+        $workflow=Get-Content (Join-Path (Split-Path $PSScriptRoot -Parent) '.github/workflows/build.yml') -Raw
+        $workflow | Should -Match 'ref: 4bab62ca0bc0715b8fe304d08c172eeaf49127dd'
+        $workflow | Should -Match 'Invoke-MesCompatibility.ps1'
+        $workflow | Should -Match '(?m)^permissions:\s*\r?\n\s+contents: read'
+    }
+}
