@@ -1065,3 +1065,20 @@ Describe 'Phase 2.4 existing collection parameters' {
         $script:ast.Extent.Text | Should -Match '5000 records per search'
     }
 }
+
+
+Describe 'Phase 2.5 additional compatible commands' {
+    It 'exposes license compatibility in the existing Graph command map' {
+        $script:ast.Extent.Text | Should -Match "cbLicenseCompatibility\s*=\s*'Get-LicenseCompatibility'"
+        $script:ast.Extent.Text | Should -Match "'Get-LicenseCompatibility'\s*=\s*@\('LogLevel'\)"
+        $script:ast.Extent.Text | Should -Match 'Name="cbLicenseCompatibility"'
+    }
+    It 'does not map commands requiring unsupported authentication or legacy cloud APIs' {
+        foreach ($name in 'Get-EntraApplicationsForSpecificUsers','Get-ActivityLogs','Get-DirectoryActivityLogs','Get-MailboxAuditLogLegacy') {
+            $script:ast.Extent.Text | Should -Not -Match ("(?m)^\s*cb\w+\s*=\s*'" + $name + "'")
+        }
+    }
+    It 'warns that license compatibility is informational rather than evidence of access' {
+        $script:ast.Extent.Text | Should -Match 'upstream SKU and service-plan heuristics do not establish actual per-user entitlements'
+    }
+}
