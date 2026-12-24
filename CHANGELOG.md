@@ -2,6 +2,12 @@
 
 Development history; these entries describe repository milestones, not published releases.
 
+## 0.2.3 — Existing command parameter coverage (development)
+- Expose OAuth permission-type switches, email EML/TXT output, and Mail Items Accessed Yes/No output with mandatory UTC dates.
+- Add optional Admin/Mailbox audit dates and decimal intervals; apply Show-MailboxRules user and logging options.
+- Restrict Entra and mailbox audit output formats to upstream support; warn about unsupported formats and Mail Items Accessed search caps.
+- Eight offline regression cases; no authentication or permission changes. Live tenant validation pending.
+
 ## 0.2.2 — UAL parameter coverage (development)
 - Add Graph UAL existing search ID, custom search name and JSON AuditDataOnly controls; reject conflicting resume filters.
 - Use explicit UTC calendar dates and apply chosen range to classic UAL; fix decimal-minute interval and validate target events.
