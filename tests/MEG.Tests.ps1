@@ -893,3 +893,54 @@ Describe 'Final GUI refinements' {
         $update.Status | Should -BeExactly 'Update available'
     }
 }
+
+
+Describe 'Phase 2 collection accuracy' {
+    It 'does not expose the non-exported product license command' {
+        $script:ast.Extent.Text | Should -Not -Match 'Get-ProductLicenses'
+    }
+    It 'retains the verified comma-separated format for upstream EXO splitters' {
+        foreach ($name in 'Get-MailboxRules','Get-MailboxPermissions','Get-MessageTraceLog') {
+            $script:ast.Extent.Text | Should -Match ("'" + $name + "'\s*=\s*'CommaString'")
+        }
+        Format-CommaString @('alice@example.com','bob@example.com') | Should -Be "'alice@example.com,bob@example.com'"
+    }
+    It 'binds email options as actual switches' {
+        $controls = @{
+            txtEmailInternetMessageId = @{Text = 'abc@example.com'}
+            txtEmailInputFile = @{Text = ''}
+            cbEmailAttachment = @{IsChecked = $true}
+            cbEmailDownloadDuplicates = @{IsChecked = $true}
+        }
+        function Read-SyntheticEmail { param([string]$InternetMessageId,[switch]$Attachment,[switch]$DownloadDuplicates) "$Attachment|$DownloadDuplicates" }
+        & ([scriptblock]::Create('Read-SyntheticEmail' + (Get-CmdletOwnFlag -Cmdlet 'Get-Email'))) | Should -Be 'True|True'
+        $controls.cbEmailAttachment.IsChecked = $false
+        $controls.cbEmailDownloadDuplicates.IsChecked = $false
+        & ([scriptblock]::Create('Read-SyntheticEmail' + (Get-CmdletOwnFlag -Cmdlet 'Get-Email'))) | Should -Be 'False|False'
+    }
+    It 'emits the download switch only for Yes' {
+        $controls = @{
+            txtMailItemsIp = @{Text = ''}
+            txtMailItemsSessions = @{Text = ''}
+            cmbMailItemsDownload = @{SelectedItem = @{Content = 'Yes'}}
+        }
+        (Get-CmdletOwnFlag -Cmdlet 'Get-MessageIDs').Trim() | Should -Be '-Download'
+        foreach ($choice in 'No','') {
+            $controls.cmbMailItemsDownload.SelectedItem.Content = $choice
+            (Get-CmdletOwnFlag -Cmdlet 'Get-MessageIDs') | Should -BeNullOrEmpty
+        }
+    }
+    It 'converts relative UAL dates to UTC before appending Z' {
+        $script:ast.Extent.Text | Should -Match '\(Get-Date\)\.ToUniversalTime\(\)\.AddDays\(-365\)'
+        $script:ast.Extent.Text | Should -Match '\(Get-Date\)\.ToUniversalTime\(\)\.AddDays\(-\$n\)'
+    }
+    It 'sets the Graph file threshold to 250000' {
+        $script:ast.Extent.Text | Should -Match 'Name="txtUalMaxEvents"[^>]*Text="250000"'
+    }
+    It 'routes limited Quick UAL through EXO and retains full Graph UAL' {
+        $script:ast.Extent.Text | Should -Match 'Get-QuickUALOperations -Operations .* -MaxResults 5000'
+        $script:ast.Extent.Text | Should -Match 'if \(\$ualRange -and -not \$quickUal\)'
+        $script:ast.Extent.Text | Should -Match 'Add-WrappedCmdlet -Sb \$exoSb -PreviewSb \$exoPreviewSb -Label ''Quick UAL'
+        $script:ast.Extent.Text | Should -Match 'Quick UAL does not support Graph IP'
+    }
+}

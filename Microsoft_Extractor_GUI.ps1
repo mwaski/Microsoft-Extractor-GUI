@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.2.0'
+$script:MegVersion = '0.2.1'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.2.0"
+$ScriptVersion = "0.2.1"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -1601,7 +1601,6 @@ Add-Type -AssemblyName WindowsBase
                                     <CheckBox Name="cbPIMAssignments"     Content="PIMAssignments (Get-PIMAssignments)"/>
                                     <CheckBox Name="cbLicenses"           Content="LicensesByUser (Get-LicensesByUser)"/>
                                     <CheckBox Name="cbAllLicenses"        Content="Licenses (Get-Licenses)"/>
-                                    <CheckBox Name="cbProductLicenses"    Content="ProductLicenses (Get-ProductLicenses)"/>
 
                                     <TextBlock Text="Graph - Logs" FontWeight="SemiBold" Margin="0,8,0,4"/>
                                     <CheckBox Name="cbGraphAudit"         Content="GraphEntraAuditLogs (Get-GraphEntraAuditLogs)"/>
@@ -1643,8 +1642,8 @@ Add-Type -AssemblyName WindowsBase
                                                Text="Precedence: Pull all (below) &gt; Start/End &gt; Last N days. Leave all blank to skip UAL."/>
                                     <CheckBox Name="cbUalAll" Content="Pull all UAL" Margin="0,4,0,0"
                                               ToolTip="Pulls the maximum window most tenants retain (365 days). Tenants on Audit Standard will get back what's actually retained (typically 180 days). For longer windows on Audit Premium with retention add-ons, use the Start/End date pickers instead."/>
-                                    <CheckBox Name="cbUALTriage" Content="Triage mode (filter by operations list)" Margin="0,4,0,0"
-                                              ToolTip="When checked, UAL pulls are filtered to the triage operations list. Uncheck to pull the entire UAL for the window."/>
+                                    <CheckBox Name="cbUALTriage" Content="Quick UAL triage (EXO, limited results)" Margin="0,4,0,0"
+                                              ToolTip="Uses Get-QuickUALOperations via existing EXO authentication; maximum 5000 results per operation, not exhaustive. Custom operations override the preset. Uncheck for Graph UAL."/>
                                 </StackPanel>
                             </ScrollViewer>
                         </DockPanel>
@@ -1769,16 +1768,16 @@ Add-Type -AssemblyName WindowsBase
 
                                 <TextBlock Text="-Operations:"       Grid.Row="5" Grid.Column="0" Margin="0,4,0,4" FontWeight="Normal"/>
                                 <TextBox   Name="txtUalOperations"   Grid.Row="5" Grid.Column="1" Margin="0,4,0,4"
-                                           ToolTip="Comma-separated operation names (spaces inside names are fine). Emitted as a PowerShell array. Overrides Triage mode when set."/>
+                                           ToolTip="Comma-separated operation names (spaces inside names are fine). Emitted as a PowerShell array. Used for Graph UAL or Quick UAL; overrides the Quick UAL preset."/>
 
-                                <TextBlock Text="-MaxEventsPerFile:" Grid.Row="0" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
-                                <TextBox   Name="txtUalMaxEvents"    Grid.Row="0" Grid.Column="4" Margin="0,4,0,4" Text="50000"/>
+                                <TextBlock Text="Max events per file:" Grid.Row="0" Grid.Column="3" Margin="10,4,0,4" FontWeight="Normal"/>
+                                <TextBox   Name="txtUalMaxEvents"    Grid.Row="0" Grid.Column="4" Margin="0,4,0,4" Text="250000" ToolTip="Graph UAL split-file threshold, not a total collection limit."/>
 
                                 <CheckBox  Name="cbUalSplitFiles"    Grid.Row="1" Grid.Column="3" Grid.ColumnSpan="2" Margin="10,8,0,4" Content="-SplitFiles" IsChecked="True" FontWeight="Normal"/>
                                 <CheckBox  Name="cbUalUseV1"         Grid.Row="2" Grid.Column="3" Grid.ColumnSpan="2" Margin="10,4,0,4" Content="-UseV1" FontWeight="Normal"/>
 
                                 <TextBlock Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="5" Margin="0,12,0,0" TextWrapping="Wrap" FontWeight="Normal"
-                                           Text="-Output, -Encoding, and -LogLevel live on the Global Options tab. If -Operations is set here it overrides Triage mode; otherwise Triage mode (Command Builder tab) controls whether the built-in operations list is sent."/>
+                                           Text="-Output, -Encoding, and -LogLevel live on the Global Options tab. Quick UAL uses only the operations and supported global options; Graph-specific filters are not supported. Quick UAL is limited to 5000 results per operation."/>
                             </Grid>
                         </Expander>
 
@@ -2176,7 +2175,7 @@ $workArea = [System.Windows.SystemParameters]::WorkArea
 if ($window.Height -gt $workArea.Height) { $window.Height = [Math]::Max($window.MinHeight, $workArea.Height - 20) }
 if ($window.Width -gt $workArea.Width)   { $window.Width  = [Math]::Max($window.MinWidth,  $workArea.Width  - 20) }
 
-# UAL operations list used by Triage mode when building Get-UALGraph commands
+# UAL operations preset used by Quick UAL triage
 $ualOperationsListText = '"Change user password.","Consent to application.","Disable-InboxRule","New-InboxRule","Reset user password.","Set-inboxrule","SignInEvent","UpdateInboxRules","UserLoggedIn","Add service principal.","Enable-InboxRule","Remove-InboxRule","UserLoginFailed","Add app role assignment grant to user.","Add app role assignment to service principal.","Add application.","Add delegated permission grant.","Add device.","Add group.","Add member to group.","Add member to role.","Add owner to group.","Add registered owner to device.","Add registered users to device.","Add user.","AddedToGroup","AppDeleted","AppInstalled","ApplicationInstallationCompleted","ApplicationInstallationStarted","AppUninstalled","AppUpgraded","AuditSearchCompleted","AuditSearchCreated","AuditSearchExportJobCompleted","AuditSearchExportJobCreated","BulkUpdate","Change user license.","Create","Delete application.","Delete device.","Delete group.","Delete user.","Disable account.","Enable-TransportRule","FileAccessed","FileCopied","FileDeleted","FileDeletedFirstStageRecycleBin","FileDownloaded","FileModified","FileMoved","FilePreviewed","FileRecycled","FileRenamed","FileRestored","FileSyncDownloadedFull","FileSyncUploadedFull","FolderCreated","FolderModified","FolderMoved","FolderRecycled","FolderRenamed","GATFRTokenIssue","HardDelete","MailItemsAccessed","MessageSent","MessageUpdated","MoveToDeletedItems","New-ComplianceSearch","New-Mailbox","New-TransportRule","PageViewed","Remove app role assignment from service principal.","Remove delegated permission grant.","Remove member from group.","Remove member from role.","Remove service principal.","Send","SendAs","SendOnBehalf","Set-Mailbox","SharingLinkUpdated","SharingLinkUsed","SoftDelete","Update","Update application - Certificates and secrets management","Update application.","Update device.","Update service principal.","Update StsRefreshTokenValidFrom Timestamp.","Update user.","UserSubmission","isThrottled"'
 
 # Maps every EXO/Graph checkbox to the Get-* line it should emit.
@@ -2215,7 +2214,6 @@ $graphCommands = [ordered]@{
     cbPIMAssignments    = 'Get-PIMAssignments'
     cbLicenses          = 'Get-LicensesByUser'
     cbAllLicenses       = 'Get-Licenses'
-    cbProductLicenses   = 'Get-ProductLicenses'
     cbGraphAudit        = 'Get-GraphEntraAuditLogs'
     cbGraphSignin       = 'Get-GraphEntraSignInLogs'
     cbMailboxRulesGraph = 'Get-MailboxRulesGraph'
@@ -2596,7 +2594,7 @@ function Format-PsArray {
 
 # How each cmdlet's -UserIds parameter accepts multiple values (verified against
 # Microsoft-Extractor-Suite 4.1.0 source):
-#   CommaString - [string] param; the module or EXO splits commas internally
+#   CommaString - string or array parameter; MES 4.1.0 mailbox rules, permissions and message trace explicitly split commas internally
 #   Array       - [string[]] param with no internal split; each element lands in a
 #                 Graph 'eq' filter, so a comma-joined string silently matches nothing
 #   Single      - one value only; Get-CommandText fans out one command per user
@@ -2611,6 +2609,7 @@ $script:cmdletUserIdsFormat = @{
     'Get-MessageTraceLog'      = 'CommaString'
     'Get-MailboxAuditStatus'   = 'Array'
     'Get-UALGraph'             = 'Array'
+    'Get-QuickUALOperations'   = 'Array'
     'Get-MFA'                  = 'Array'
     'Get-RiskyUsers'           = 'Array'
     'Get-RiskyDetections'      = 'Array'
@@ -2656,12 +2655,12 @@ $script:cmdletCapabilities = @{
     'Get-PIMAssignments'            = @('Encoding','LogLevel')
     'Get-Licenses'                  = @('LogLevel')
     'Get-LicensesByUser'            = @('LogLevel')
-    'Get-ProductLicenses'           = @('Encoding','LogLevel')
     'Get-OAuthPermissionsGraph'     = @('Encoding','LogLevel')
     'Get-GraphEntraAuditLogs'       = @('Encoding','LogLevel','MergeOutput','UserIds')
     'Get-GraphEntraSignInLogs'      = @('Encoding','LogLevel','Output','MergeOutput','UserIds')
     'Get-MailboxRulesGraph'         = @('Encoding','LogLevel','UserIds')
     'Get-UALGraph'                  = @('Encoding','LogLevel','Output','UserIds')
+    'Get-QuickUALOperations'        = @('LogLevel','Output','UserIds')
 }
 
 $script:cmdletUnsupportedOutputs = @{
@@ -2738,8 +2737,8 @@ function Get-CmdletOwnFlag {
             $imid = Format-InternetMessageId $controls.txtEmailInternetMessageId.Text
             if ($imid)                                    { [void]$sb.Append(" -InternetMessageId $(Format-MegLiteral $imid)") }
             if ($controls.txtEmailInputFile.Text)         { [void]$sb.Append(" -inputFile $(Format-MegLiteral ($controls.txtEmailInputFile.Text))") }
-            if ($controls.cbEmailAttachment.IsChecked)        { [void]$sb.Append(' -Attachment $true') }
-            if ($controls.cbEmailDownloadDuplicates.IsChecked){ [void]$sb.Append(' -DownloadDuplicates $true') }
+            if ($controls.cbEmailAttachment.IsChecked)        { [void]$sb.Append(' -Attachment') }
+            if ($controls.cbEmailDownloadDuplicates.IsChecked){ [void]$sb.Append(' -DownloadDuplicates') }
         }
         'Get-Attachment' {
             $imid = Format-InternetMessageId $controls.txtEmailInternetMessageId.Text
@@ -2759,7 +2758,7 @@ function Get-CmdletOwnFlag {
             if ($ips.Count -gt 0)                    { [void]$sb.Append(" -IP $(Format-MegLiteral ($ips[0]))") }
             if ($controls.txtMailItemsSessions.Text) { [void]$sb.Append(" -Sessions $(Format-MegLiteral ($controls.txtMailItemsSessions.Text))") }
             $d = $controls.cmbMailItemsDownload.SelectedItem
-            if ($d -and $d.Content) { [void]$sb.Append(" -Download $(Format-MegLiteral ($d.Content))") }
+            if ($d -and $d.Content -eq 'Yes') { [void]$sb.Append(' -Download') }
         }
         'Get-GraphEntraSignInLogs' {
             $eventTypes = Split-MultiValue $controls.txtEntraEventTypes.Text
@@ -2832,7 +2831,7 @@ function Get-UalOptionFlag {
     }
 
     $maxEvents = $controls.txtUalMaxEvents.Text
-    if ($maxEvents) { [void]$sb.Append(" -MaxEventsPerFile $(ConvertTo-MegPositiveInteger $maxEvents)") }
+    if ($controls.cbUalSplitFiles.IsChecked -and $maxEvents) { [void]$sb.Append(" -MaxEventsPerFile $(ConvertTo-MegPositiveInteger $maxEvents)") }
 
     if ($controls.cbUalSplitFiles.IsChecked) { [void]$sb.Append(' -SplitFiles') }
     if ($controls.cbUalUseV1.IsChecked)      { [void]$sb.Append(' -UseV1') }
@@ -2943,7 +2942,7 @@ function Get-CommandText {
 
     if ($pullAll) {
         $ualRange = [pscustomobject]@{
-            Start  = '(Get-Date).AddDays(-365).ToString("yyyy-MM-ddTHH:mm:ssZ")'
+            Start  = '(Get-Date).ToUniversalTime().AddDays(-365).ToString("yyyy-MM-ddTHH:mm:ssZ")'
             End    = $null
             Label  = 'PullAll365Days'
             IsExpr = $true
@@ -2975,12 +2974,22 @@ function Get-CommandText {
         }
         else {
             $ualRange = [pscustomobject]@{
-                Start  = "(Get-Date).AddDays(-$n).ToString(`"yyyy-MM-ddTHH:mm:ssZ`")"
+                Start  = "(Get-Date).ToUniversalTime().AddDays(-$n).ToString(`"yyyy-MM-ddTHH:mm:ssZ`")"
                 End    = $null
                 Label  = "Last${n}Days"
                 IsExpr = $true
             }
         }
+    }
+
+    $quickUal = [bool]$controls.cbUALTriage.IsChecked
+    if ($quickUal) {
+        if (-not $ualRange) { $errs += 'Quick UAL: select a date range or last N days.' }
+        if ($controls.txtUalIp.Text.Trim() -or $controls.txtUalService.Text.Trim() -or $controls.txtUalKeyword.Text.Trim() -or $controls.txtUalRecordType.Text.Trim() -or $controls.txtUalObjectId.Text.Trim()) {
+            $errs += 'Quick UAL does not support Graph IP, service, keyword, record type or object ID filters. Clear those filters or uncheck Quick UAL.'
+        }
+        if ($controls.cmbGlobalOutput.SelectedItem.Content -eq 'JSONL') { $errs += 'Quick UAL supports CSV, JSON or SOF-ELK, not JSONL.' }
+        $warns += 'Quick UAL is limited to 5000 results per operation; upstream can log errors without throwing. Review logs and use full UAL for exhaustive acquisition.'
     }
 
     if (-not $exoSelected -and -not $graphSelected -and -not $ualRange) {
@@ -2993,7 +3002,7 @@ function Get-CommandText {
     }
 
     $maxEventsRaw = $controls.txtUalMaxEvents.Text.Trim()
-    if ($ualRange -and $maxEventsRaw) {
+    if ($ualRange -and -not $quickUal -and $controls.cbUalSplitFiles.IsChecked -and $maxEventsRaw) {
         $maxEventsVal = 0
         if (-not [int]::TryParse($maxEventsRaw, [ref]$maxEventsVal) -or $maxEventsVal -le 0) {
             $errs += "UAL: MaxEventsPerFile must be a single positive integer (got '$maxEventsRaw')."
@@ -3026,7 +3035,7 @@ function Get-CommandText {
     $graphPreviewSb = New-Object System.Text.StringBuilder
     $exoPreviewSb   = New-Object System.Text.StringBuilder
 
-    if ($graphSelected.Count -gt 0 -or $ualRange) {
+    if ($graphSelected.Count -gt 0 -or ($ualRange -and -not $quickUal)) {
         $connectLine = "Connect-MgGraph -ClientId $(Format-MegLiteral $appId) -TenantId $(Format-MegLiteral $tenantId) -CertificateThumbprint $(Format-MegLiteral $thumbprint) -NoWelcome"
         [void]$graphSb.AppendLine($connectLine)
         [void]$graphSb.AppendLine('')
@@ -3049,26 +3058,11 @@ function Get-CommandText {
                 Add-WrappedCmdlet -Sb $graphSb -PreviewSb $graphPreviewSb -Label $cmd -Line "$cmd$g$own"
             }
         }
-        if ($ualRange) {
-            $triage      = [bool]$controls.cbUALTriage.IsChecked
-            $customOps   = $controls.txtUalOperations.Text
-            $globalFlag  = Get-GlobalFlag -Cmdlet 'Get-UALGraph'
-            $ualFlags    = Get-UalOptionFlag
-            $customOpsList = Split-MultiValue $customOps -CommaOnly
-            $opsTail     =
-                if     ($customOpsList.Count -gt 0) { " -Operations $(Format-PsArray $customOpsList)" }
-                elseif ($triage)                    { ' -Operations $ualOperationsListText' }
-                else                                { '' }
-            [void]$graphSb.AppendLine('')
-            [void]$graphPreviewSb.AppendLine('')
-            if ($customOpsList.Count -eq 0 -and $triage) {
-                $preludeLine = "`$ualOperationsListText = $ualOperationsListText"
-                [void]$graphSb.AppendLine($preludeLine)
-                [void]$graphSb.AppendLine('')
-                [void]$graphPreviewSb.AppendLine($preludeLine)
-                [void]$graphPreviewSb.AppendLine('')
-            }
-
+        if ($ualRange -and -not $quickUal) {
+            $globalFlag = Get-GlobalFlag -Cmdlet 'Get-UALGraph'
+            $ualFlags = Get-UalOptionFlag
+            $customOpsList = Split-MultiValue $controls.txtUalOperations.Text -CommaOnly
+            $opsTail = if ($customOpsList.Count -gt 0) { " -Operations $(Format-PsArray $customOpsList)" } else { '' }
             $startArg = if ($ualRange.IsExpr) { $ualRange.Start } else { "$(Format-MegLiteral ($ualRange.Start))" }
             $ualLine  = "Get-UALGraph -SearchName SearchName-UAL-$($ualRange.Label) -StartDate $startArg"
             if ($ualRange.End) { $ualLine += " -EndDate $(Format-MegLiteral ($ualRange.End))" }
@@ -3081,7 +3075,7 @@ function Get-CommandText {
         [void]$graphPreviewSb.AppendLine('Disconnect-MgGraph')
     }
 
-    if ($exoSelected.Count -gt 0) {
+    if ($exoSelected.Count -gt 0 -or ($quickUal -and $ualRange)) {
         $exoConnect = "Connect-ExchangeOnline -CertificateThumbprint $(Format-MegLiteral $thumbprint) -AppId $(Format-MegLiteral $appId) -Organization $(Format-MegLiteral $domain)"
         [void]$exoSb.AppendLine($exoConnect)
         [void]$exoSb.AppendLine('')
@@ -3108,6 +3102,15 @@ function Get-CommandText {
             }
         }
         [void]$exoSb.AppendLine('')
+        if ($quickUal -and $ualRange) {
+            $quickOps = Split-MultiValue $controls.txtUalOperations.Text -CommaOnly
+            if ($quickOps.Count -eq 0) { $quickOps = Split-MultiValue $ualOperationsListText -CommaOnly }
+            $startArg = if ($ualRange.IsExpr) { $ualRange.Start } else { "$(Format-MegLiteral ($ualRange.Start))" }
+            $quickLine = "Get-QuickUALOperations -Operations $(Format-PsArray $quickOps) -StartDate $startArg -MaxResults 5000"
+            if ($ualRange.End) { $quickLine += " -EndDate $(Format-MegLiteral ($ualRange.End))" }
+            $quickLine += Get-GlobalFlag -Cmdlet 'Get-QuickUALOperations'
+            Add-WrappedCmdlet -Sb $exoSb -PreviewSb $exoPreviewSb -Label 'Quick UAL (limited triage; completeness unverified)' -Line $quickLine
+        }
         [void]$exoSb.AppendLine('Disconnect-ExchangeOnline -Confirm:$false')
         [void]$exoPreviewSb.AppendLine('')
         [void]$exoPreviewSb.AppendLine('Disconnect-ExchangeOnline -Confirm:$false')
@@ -3813,8 +3816,8 @@ $controls.btnHealthCheck.Add_Click({
     $argsHealth = @{
         Config = $config; Output = $output; Cloud = $cloud; Definitions = $healthDefs; PermissionData = $permissionData
         GraphSelected = [bool](@(Get-SelectedCommand -Map $graphCommands).Count)
-        ExoSelected = [bool](@(Get-SelectedCommand -Map $exoCommands).Count)
-        UalGraph = [bool]($controls.cbUalAll.IsChecked -or $controls.dpUalStart.SelectedDate -or $controls.dpUalEnd.SelectedDate -or $controls.txtUalDaysBack.Text.Trim())
+        ExoSelected = [bool](@(Get-SelectedCommand -Map $exoCommands).Count -or $controls.cbUALTriage.IsChecked)
+        UalGraph = [bool](-not $controls.cbUALTriage.IsChecked -and ($controls.cbUalAll.IsChecked -or $controls.dpUalStart.SelectedDate -or $controls.dpUalEnd.SelectedDate -or $controls.txtUalDaysBack.Text.Trim()))
     }
     # Prevent tenant selection and competing authentication/setup while the worker is active.
     Start-AsyncTask -TaskArgs $argsHealth -DisableButtons @('btnHealthCheck','cmbTenant','btnRefresh','btnTestUal','btnUninstall','btnInstall','btnBuild','btnExecute','btnSetupCheck','btnSetupInstall','btnSetupUpdate','btnSetupUninstall','txtOutputDir','cbHealthCloud') -Work {

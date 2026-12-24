@@ -2,6 +2,12 @@
 
 Development history; these entries describe repository milestones, not published releases.
 
+## 0.2.1 — Phase 2 collection accuracy (development)
+- Remove unsupported Get-ProductLicenses from the MES 4.1.0 command builder.
+- Preserve verified comma-separated user handling for three Exchange functions; fix email and message download switches and relative UAL UTC timestamps.
+- Set Graph UAL split-file threshold to 250,000 events; replace Graph triage preset mode with limited Quick UAL via existing Exchange authentication.
+- Add offline regressions; live collection and Windows build validation remain required. No permission or authentication changes.
+
 ## 0.2.0 — Initial public beta candidate (unpublished)
 - Consolidates the certificate-authenticated command builder, module management, pre-collection health checks, collection reporting, and Windows interface refinements.
 - Automated distribution will explicitly mark this version as a pre-release; the executable, MIT license and third-party notices are covered by the software checksum manifest.
