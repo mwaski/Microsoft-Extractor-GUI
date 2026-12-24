@@ -2,6 +2,8 @@
 
 **Microsoft 365 forensic collection for Windows.**
 
+> **v0.2.0 beta candidate.** Earlier versions have been tested against a live Microsoft 365 tenant by the maintainer. This beta includes subsequent changes; validate the current version in an authorized environment before operational use. Review [beta release notes](docs/RELEASE-NOTES-0.2.0.md), permission requirements and organizational authorization before using setup.
+
 M.E.G. is an independent PowerShell/WPF front-end by Michael Waski (mwaski) for the [Invictus-IR Microsoft-Extractor-Suite](https://github.com/invictus-ir/Microsoft-Extractor-Suite). It helps authorized investigators configure certificate-based app authentication, scope and preview collection commands, check readiness and document collection execution. It is not an official Microsoft or Invictus-IR product.
 
 ## Start here
@@ -28,7 +30,7 @@ Collections include Entra audit and sign-in logs, users, groups, devices, MFA, r
 
 ## Downloads and requirements
 
-Use a published [release](https://github.com/mwaski/Microsoft-Extractor-GUI/releases) if available, or a successful [Actions build](https://github.com/mwaski/Microsoft-Extractor-GUI/actions) for testing. No public release is implied by a successful build. Builds are unsigned Windows x64 executables. Verify the software checksum before use; see the quick-start guide.
+Use a published [release](https://github.com/mwaski/Microsoft-Extractor-GUI/releases) if available, or a successful [Actions build](https://github.com/mwaski/Microsoft-Extractor-GUI/actions) for testing. No public release is implied by a successful build. Builds are unsigned Windows x64 executables. Keep LICENSE.txt and THIRD-PARTY-NOTICES.txt with the executable, and verify all three payload checksums before use; see the quick-start guide. Original M.E.G. code is [MIT licensed](LICENSE); bundled PS2EXE hosting code has separate terms in [third-party notices](THIRD-PARTY-NOTICES.txt).
 
 Windows PowerShell 5.1 hosts the GUI. PowerShell 7 is strongly recommended for Graph UAL collection. Required modules include Microsoft-Extractor-Suite, Microsoft.Graph and ExchangeOnlineManagement; the Setup tab also offers Microsoft.Graph.Beta. Use a separate authorized test tenant before production deployment. Review the permission audit before granting access.
 
@@ -48,7 +50,7 @@ A completed command is not proof of complete acquisition. Health checks are advi
 
 ## Development
 
-Every PR runs offline Pester and PSScriptAnalyzer checks before compilation. Windows GUI and live tenant testing are separate requirements. See the [release-readiness checklist](docs/RELEASE-READINESS.md) for pinned tools, build verification and authorized tag publication. No release should be published until those gates are satisfied.
+Every PR runs offline Pester and PSScriptAnalyzer checks before compilation. Windows GUI and live tenant testing are separate requirements. See the [release-readiness checklist](docs/RELEASE-READINESS.md) for pinned tools, build verification and authorized tag publication. Stable or production-ready releases require the complete validation gates. An evaluation-only beta requires explicit maintainer acceptance of documented outstanding risks, verified build artifacts and separate publication authorization; see the release-readiness checklist.
 
 ## Credits
 

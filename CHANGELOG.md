@@ -2,6 +2,12 @@
 
 Development history; these entries describe repository milestones, not published releases.
 
+## 0.2.0 — Initial public beta candidate (unpublished)
+- Consolidates the certificate-authenticated command builder, module management, pre-collection health checks, collection reporting, and Windows interface refinements.
+- Automated distribution will explicitly mark this version as a pre-release; the executable, MIT license and third-party notices are covered by the software checksum manifest.
+- Earlier versions underwent live tenant testing by the maintainer; the latest changes have not yet been retested end to end. Evidence completeness and integrity are not independently established.
+- See [beta release notes](docs/RELEASE-NOTES-0.2.0.md) for scope, risks and feedback guidance.
+
 ## 0.1.7 — Branding and documentation
 - Consistent navy/cyan M.E.G. branding, embedded WPF icon, multi-resolution executable icon generated in CI, About tab and version display.
 - Updated README, quick start, user guide, troubleshooting and release checklist.
