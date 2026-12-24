@@ -2,6 +2,12 @@
 
 Development history; these entries describe repository milestones, not published releases.
 
+## 0.2.2 — UAL parameter coverage (development)
+- Add Graph UAL existing search ID, custom search name and JSON AuditDataOnly controls; reject conflicting resume filters.
+- Use explicit UTC calendar dates and apply chosen range to classic UAL; fix decimal-minute interval and validate target events.
+- Make Quick UAL result limit configurable (1–5000). Preserve staging, authentication and permissions.
+- SkipDownload deferred because it is absent in the installed MES 4.1.0 audit. Live tenant testing remains outstanding.
+
 ## 0.2.1 — Phase 2 collection accuracy (development)
 - Remove unsupported Get-ProductLicenses from the MES 4.1.0 command builder.
 - Preserve verified comma-separated user handling for three Exchange functions; fix email and message download switches and relative UAL UTC timestamps.
