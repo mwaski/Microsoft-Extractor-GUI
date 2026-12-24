@@ -2,6 +2,11 @@
 
 Development history; these entries describe repository milestones, not published releases.
 
+## 0.2.5 — Automated MES compatibility testing (development)
+- Parse pinned upstream source contracts without importing MES; inspect actual synthetic GUI command previews and report findings.
+- Add compatibility report to CI quality artifacts, optional strict mode and baseline drift comparison.
+- Three integration regression cases. CI report initially advisory; live validation and independent binary inspection remain deferred. No new authentication or API permissions.
+
 ## 0.2.4 — Additional compatible commands (development)
 - Add informational Get-LicenseCompatibility using existing Graph application permissions.
 - Exclude Azure ARM commands, targeted Entra applications (unsupported app-only ownership API), and legacy mailbox audit. See docs/COMMAND-COMPATIBILITY.md.

@@ -34,6 +34,17 @@ jobs:
       - name: Run offline quality checks
         run: .\tests\Invoke-QualityChecks.ps1
 
+      - name: Checkout pinned MES source for static compatibility scan
+        uses: actions/checkout@v4
+        with:
+          repository: invictus-ir/Microsoft-Extractor-Suite
+          ref: 4bab62ca0bc0715b8fe304d08c172eeaf49127dd
+          path: upstream-mes
+          persist-credentials: false
+
+      - name: Generate offline MES compatibility report
+        run: .\tests\Invoke-MesCompatibility.ps1 -MesSource .\upstream-mes
+
       - name: Upload quality reports
         if: always()
         uses: actions/upload-artifact@v4
