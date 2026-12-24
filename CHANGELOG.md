@@ -2,6 +2,11 @@
 
 Development history; these entries describe repository milestones, not published releases.
 
+## 0.2.4 — Additional compatible commands (development)
+- Add informational Get-LicenseCompatibility using existing Graph application permissions.
+- Exclude Azure ARM commands, targeted Entra applications (unsupported app-only ownership API), and legacy mailbox audit. See docs/COMMAND-COMPATIBILITY.md.
+- Three offline regression cases; no new authentication or API permissions. Live validation pending.
+
 ## 0.2.3 — Existing command parameter coverage (development)
 - Expose OAuth permission-type switches, email EML/TXT output, and Mail Items Accessed Yes/No output with mandatory UTC dates.
 - Add optional Admin/Mailbox audit dates and decimal intervals; apply Show-MailboxRules user and logging options.
