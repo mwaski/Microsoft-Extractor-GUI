@@ -7,7 +7,7 @@ BeforeAll {
 
     # Import only explicitly reviewed, offline helper definitions. Never dot-source
     # the application, which starts WPF and has tenant-management capabilities.
-    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','ConvertTo-MegUalInterval','ConvertTo-MegUalResultLimit','Get-MegUalDateTail','Get-MegUalUtcDay','Get-UalOptionFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition','Protect-MegReportText','Get-MegReportOutput','Write-MegCollectionReport','ConvertTo-MegModuleStatusRow'
+    $helpers = 'Split-MultiValue','Format-InternetMessageId','Format-CommaString','Format-PsArray','Get-TenantConfig','Add-WrappedCmdlet','Format-StagedCommand','Format-MegLiteral','ConvertTo-MegPositiveInteger','Format-MegProcessPath','Get-CmdletOwnFlag','Get-MegSelectedOutputFlag','Get-MegCollectionDateTail','Get-GlobalFlag','ConvertTo-MegUalInterval','ConvertTo-MegUalResultLimit','Get-MegUalDateTail','Get-MegUalUtcDay','Get-UalOptionFlag','Remove-OldModuleVersion','Invoke-ModuleUninstall','ConvertTo-MegHealthRow','Get-MegHealthSummary','Test-MegHealthIdentity','Get-MegCertificateHealth','Get-MegOutputHealth','Get-MegPermissionHealth','Get-MegHealthReadbackDefinition','Protect-MegReportText','Get-MegReportOutput','Write-MegCollectionReport','ConvertTo-MegModuleStatusRow'
     foreach ($name in $helpers) {
         $nodes = @($script:ast.FindAll({
             param($node)
@@ -996,5 +996,72 @@ Describe 'Phase 2.3 UAL parameter coverage' {
         $script:ast.Extent.Text | Should -Match ' -SearchId \$\(Format-MegLiteral \$searchId\)'
         $script:ast.Extent.Text | Should -Match 'if \(\$graphResume\)'
         $script:ast.Extent.Text | Should -Not -Match ' -SkipDownload'
+    }
+}
+
+
+Describe 'Phase 2.4 existing collection parameters' {
+    It 'emits optional OAuth collection switches independently' {
+        $controls = @{cbOAuthDelegated=@{IsChecked=$false};cbOAuthApplication=@{IsChecked=$false}}
+        Get-CmdletOwnFlag -Cmdlet 'Get-OAuthPermissionsGraph' | Should -BeNullOrEmpty
+        $controls.cbOAuthDelegated.IsChecked = $true
+        (Get-CmdletOwnFlag -Cmdlet 'Get-OAuthPermissionsGraph').Trim() | Should -BeExactly '-DelegatedPermissions'
+        $controls.cbOAuthApplication.IsChecked = $true
+        (Get-CmdletOwnFlag -Cmdlet 'Get-OAuthPermissionsGraph').Trim() | Should -BeExactly '-DelegatedPermissions -ApplicationPermissions'
+        $controls.cbOAuthDelegated.IsChecked = $false
+        (Get-CmdletOwnFlag -Cmdlet 'Get-OAuthPermissionsGraph').Trim() | Should -BeExactly '-ApplicationPermissions'
+    }
+    It 'emits email output independently of global format' {
+        $controls = @{
+            txtEmailInternetMessageId=@{Text='abc@example.com'};txtEmailInputFile=@{Text=''}
+            cbEmailAttachment=@{IsChecked=$false};cbEmailDownloadDuplicates=@{IsChecked=$false}
+            cmbEmailOutput=@{SelectedItem=@{Content='txt'}}
+        }
+        Get-CmdletOwnFlag -Cmdlet 'Get-Email' | Should -Match " -Output 'txt'"
+        $controls.cmbEmailOutput.SelectedItem.Content='eml'
+        Get-CmdletOwnFlag -Cmdlet 'Get-Email' | Should -Match " -Output 'eml'"
+        { Get-MegSelectedOutputFlag -Value 'CSV' -Allowed @('eml','txt') } | Should -Throw
+    }
+    It 'uses Yes or No output for both mail item commands, distinct from Download' {
+        $controls = @{
+            txtMailItemsIp=@{Text=''};txtMailItemsSessions=@{Text=''}
+            cmbMailItemsOutput=@{SelectedItem=@{Content='No'}}
+            cmbMailItemsDownload=@{SelectedItem=@{Content='Yes'}}
+        }
+        (Get-CmdletOwnFlag -Cmdlet 'Get-Sessions').Trim() | Should -BeExactly "-Output 'No'"
+        (Get-CmdletOwnFlag -Cmdlet 'Get-MessageIDs').Trim() | Should -BeExactly "-Output 'No' -Download"
+        $controls.cmbMailItemsOutput.SelectedItem.Content='Yes'
+        (Get-CmdletOwnFlag -Cmdlet 'Get-Sessions').Trim() | Should -BeExactly "-Output 'Yes'"
+    }
+    It 'emits inclusive UTC day ranges and rejects reversed or future dates' {
+        $now=[datetime]::new(2026,12,24,12,0,0,[DateTimeKind]::Utc)
+        Get-MegCollectionDateTail -Start ([datetime]'2026-12-01') -End ([datetime]'2026-12-02') -Now $now | Should -BeExactly " -StartDate '2026-12-01T00:00:00Z' -EndDate '2026-12-02T23:59:59Z'"
+        { Get-MegCollectionDateTail -Start ([datetime]'2026-12-02') -End ([datetime]'2026-12-01') -Now $now } | Should -Throw
+        { Get-MegCollectionDateTail -Start ([datetime]'2026-12-24') -End ([datetime]'2026-12-25') -Now $now } | Should -Throw
+    }
+    It 'emits independent decimal audit intervals and omits blank defaults' {
+        $controls=@{txtAdminAuditInterval=@{Text='0.5'};txtMailboxAuditInterval=@{Text='60'}}
+        (Get-CmdletOwnFlag -Cmdlet 'Get-AdminAuditLog').Trim() | Should -BeExactly '-Interval 0.5'
+        (Get-CmdletOwnFlag -Cmdlet 'Get-MailboxAuditLog').Trim() | Should -BeExactly '-Interval 60'
+        $controls.txtAdminAuditInterval.Text=''
+        Get-CmdletOwnFlag -Cmdlet 'Get-AdminAuditLog' | Should -BeNullOrEmpty
+        $controls.txtMailboxAuditInterval.Text='1.00:00:00'
+        { Get-CmdletOwnFlag -Cmdlet 'Get-MailboxAuditLog' } | Should -Throw
+    }
+    It 'maps Show-MailboxRules to scoped comma-separated users and logging' {
+        $script:ast.Extent.Text | Should -Match "'Show-MailboxRules'\s*=\s*'CommaString'"
+        $script:ast.Extent.Text | Should -Match "'Show-MailboxRules'\s*=\s*@\('UserIds','LogLevel'\)"
+    }
+    It 'restricts Entra outputs and mailbox audit JSONL to upstream-supported values' {
+        $script:ast.Extent.Text | Should -Match "'Get-GraphEntraAuditLogs'\s*=\s*@\('Encoding','LogLevel','Output','MergeOutput','UserIds'\)"
+        $script:ast.Extent.Text | Should -Match "'Get-GraphEntraAuditLogs'\s*=\s*@\('CSV','JSONL'\)"
+        $script:ast.Extent.Text | Should -Match "'Get-GraphEntraSignInLogs'\s*=\s*@\('CSV','JSONL'\)"
+        $script:ast.Extent.Text | Should -Match "'Get-MailboxAuditLog'\s*=\s*@\('JSONL'\)"
+    }
+    It 'requires both mail item dates and routes independent date scopes' {
+        $script:ast.Extent.Text | Should -Match 'Mail Items Accessed: both start and end dates are required'
+        $script:ast.Extent.Text | Should -Match 'Exchange audit logs: enter both dates or leave both blank'
+        $script:ast.Extent.Text | Should -Match 'Get-MessageIDs does not accept UserIds'
+        $script:ast.Extent.Text | Should -Match '5000 records per search'
     }
 }

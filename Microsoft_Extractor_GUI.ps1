@@ -8,7 +8,7 @@
 # ----------------------------------------
 # Help
 # ----------------------------------------
-$script:MegVersion = '0.2.2'
+$script:MegVersion = '0.2.3'
 
 if ($Help) {
     Write-Host "============================================================"
@@ -99,7 +99,7 @@ if ($Help) {
 # ----------------------------------------
 # Script Version / Header
 # ----------------------------------------
-$ScriptVersion = "0.2.2"
+$ScriptVersion = "0.2.3"
 
 Write-Host "============================================================"
 Write-Host "M365 App Install Script - Version $ScriptVersion"
@@ -1852,6 +1852,24 @@ Add-Type -AssemblyName WindowsBase
                             </Grid>
                         </Expander>
 
+                        <Expander Header="OAuth Permissions (Graph)" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
+                            <StackPanel Margin="10">
+                                <CheckBox Name="cbOAuthDelegated" Content="-DelegatedPermissions" FontWeight="Normal"/>
+                                <CheckBox Name="cbOAuthApplication" Content="-ApplicationPermissions" FontWeight="Normal" Margin="0,4,0,4"/>
+                                <TextBlock Text="Both unchecked collects both permission types (module default). These switches select data, not authentication." TextWrapping="Wrap" FontWeight="Normal"/>
+                            </StackPanel>
+                        </Expander>
+                        <Expander Header="Exchange audit logs (Admin / Mailbox)" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
+                            <StackPanel Margin="10">
+                                <TextBlock Text="Admin audit interval (decimal minutes; blank = adaptive)" FontWeight="Normal"/>
+                                <TextBox Name="txtAdminAuditInterval" Width="150" HorizontalAlignment="Left" Margin="0,4,0,8"/>
+                                <TextBlock Text="Mailbox audit interval (decimal minutes; blank = module default 1440)" FontWeight="Normal"/>
+                                <TextBox Name="txtMailboxAuditInterval" Width="150" HorizontalAlignment="Left" Margin="0,4,0,8"/>
+                                <TextBlock Text="Optional shared UTC date range for Admin and Mailbox audit logs. Blank dates preserve module defaults." TextWrapping="Wrap" FontWeight="Normal"/>
+                                <DatePicker Name="dpAuditLogsStart" Width="180" HorizontalAlignment="Left" Margin="0,4,0,4" ToolTip="Start date (UTC)"/>
+                                <DatePicker Name="dpAuditLogsEnd" Width="180" HorizontalAlignment="Left" Margin="0,4,0,4" ToolTip="End date (UTC, inclusive day)"/>
+                            </StackPanel>
+                        </Expander>
                         <Expander Header="Email  -  Get-Email / Get-Attachment / Show-Email" FontWeight="SemiBold" Margin="0,0,0,10" Padding="8" Background="#E8EFF6" BorderBrush="#B8C6D6" BorderThickness="1">
                             <Grid Name="gridEmailOpts" Margin="10,8,10,10">
                                 <Grid.ColumnDefinitions>
@@ -1877,8 +1895,14 @@ Add-Type -AssemblyName WindowsBase
                                 <CheckBox  Name="cbEmailAttachment"        Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,8,0,4" Content="-Attachment (Get-Email)" FontWeight="Normal"/>
                                 <CheckBox  Name="cbEmailDownloadDuplicates" Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,4,0,4" Content="-DownloadDuplicates (Get-Email)" FontWeight="Normal"/>
 
-                                <TextBlock Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,12,0,0" TextWrapping="Wrap" FontWeight="Normal"
-                                           Text="-InternetMessageId is mandatory for Get-Attachment and Show-Email; Get-Email accepts it or -inputFile. If missing, those cmdlets are skipped and a warning shows."/>
+                                <StackPanel Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,8,0,0">
+                                    <TextBlock Text="Get-Email output format" FontWeight="Normal"/>
+                                    <ComboBox Name="cmbEmailOutput" Width="150" HorizontalAlignment="Left" SelectedIndex="0" Margin="0,4,0,4">
+                                        <ComboBoxItem Content="eml"/>
+                                        <ComboBoxItem Content="txt"/>
+                                    </ComboBox>
+                                    <TextBlock Text="-InternetMessageId is mandatory for Get-Attachment and Show-Email; Get-Email accepts it or -inputFile. If missing, those cmdlets are skipped and a warning shows." TextWrapping="Wrap" FontWeight="Normal"/>
+                                </StackPanel>
                             </Grid>
                         </Expander>
 
@@ -1910,8 +1934,17 @@ Add-Type -AssemblyName WindowsBase
                                     <ComboBoxItem Content="No"/>
                                 </ComboBox>
 
-                                <TextBlock Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,12,0,0" TextWrapping="Wrap" FontWeight="Normal"
-                                           Text="Switches for Get-Sessions and Get-MessageIDs."/>
+                                <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,8,0,0">
+                                    <TextBlock Text="Required UTC date range (both commands)" FontWeight="Normal"/>
+                                    <DatePicker Name="dpMailItemsStart" Width="180" HorizontalAlignment="Left" Margin="0,4,0,4" ToolTip="Start date (UTC)"/>
+                                    <DatePicker Name="dpMailItemsEnd" Width="180" HorizontalAlignment="Left" Margin="0,4,0,4" ToolTip="End date (UTC, inclusive day)"/>
+                                    <TextBlock Text="Write output files (both commands)" FontWeight="Normal"/>
+                                    <ComboBox Name="cmbMailItemsOutput" Width="150" HorizontalAlignment="Left" SelectedIndex="0" Margin="0,4,0,4">
+                                        <ComboBoxItem Content="Yes"/>
+                                        <ComboBoxItem Content="No"/>
+                                    </ComboBox>
+                                    <TextBlock Text="Upstream requests at most 5000 records per search; results may be incomplete. Output No disables result files, not necessarily logs or requested downloads." TextWrapping="Wrap" FontWeight="Normal"/>
+                                </StackPanel>
                             </Grid>
                         </Expander>
 
@@ -2618,6 +2651,7 @@ $script:cmdletUserIdsFormat = @{
     'Get-Devices'              = 'CommaString'
     'Get-Sessions'             = 'CommaString'
     'Get-MailboxRules'         = 'CommaString'
+    'Show-MailboxRules'        = 'CommaString'
     'Get-MailboxPermissions'   = 'CommaString'
     'Get-MessageTraceLog'      = 'CommaString'
     'Get-MailboxAuditStatus'   = 'Array'
@@ -2639,7 +2673,7 @@ $script:cmdletCapabilities = @{
     'Get-MailboxAuditStatus'        = @('Encoding','LogLevel','UserIds')
     'Get-MailboxPermissions'        = @('Encoding','LogLevel','UserIds')
     'Get-MailboxRules'              = @('Encoding','LogLevel','UserIds')
-    'Show-MailboxRules'             = @()
+    'Show-MailboxRules'             = @('UserIds','LogLevel')
     'Get-TransportRules'            = @('Encoding','LogLevel')
     'Show-TransportRules'           = @()
     'Get-MessageTraceLog'           = @('Encoding','LogLevel','UserIds')
@@ -2669,7 +2703,7 @@ $script:cmdletCapabilities = @{
     'Get-Licenses'                  = @('LogLevel')
     'Get-LicensesByUser'            = @('LogLevel')
     'Get-OAuthPermissionsGraph'     = @('Encoding','LogLevel')
-    'Get-GraphEntraAuditLogs'       = @('Encoding','LogLevel','MergeOutput','UserIds')
+    'Get-GraphEntraAuditLogs'       = @('Encoding','LogLevel','Output','MergeOutput','UserIds')
     'Get-GraphEntraSignInLogs'      = @('Encoding','LogLevel','Output','MergeOutput','UserIds')
     'Get-MailboxRulesGraph'         = @('Encoding','LogLevel','UserIds')
     'Get-UALGraph'                  = @('Encoding','LogLevel','Output','UserIds')
@@ -2677,7 +2711,9 @@ $script:cmdletCapabilities = @{
 }
 
 $script:cmdletUnsupportedOutputs = @{
-    'Get-GraphEntraSignInLogs' = @('CSV')
+    'Get-GraphEntraSignInLogs' = @('CSV','JSONL')
+    'Get-GraphEntraAuditLogs'  = @('CSV','JSONL')
+    'Get-MailboxAuditLog'     = @('JSONL')
 }
 
 function Get-GlobalFlag {
@@ -2763,6 +2799,21 @@ function Get-MegUalUtcDay {
     $utc.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
 }
 
+function Get-MegSelectedOutputFlag {
+    param([string]$Value, [string[]]$Allowed)
+    if (-not $Value) { return '' }
+    if ($Allowed -notcontains $Value) { throw 'Unsupported command-specific output value.' }
+    " -Output $(Format-MegLiteral $Value)"
+}
+
+function Get-MegCollectionDateTail {
+    param([datetime]$Start, [datetime]$End, [datetime]$Now = [datetime]::UtcNow)
+    if ($Start.Date -gt $End.Date -or $End.Date -gt $Now.Date) { throw 'Select ordered UTC dates no later than today.' }
+    $startUtc = Get-MegUalUtcDay -Day $Start
+    $endUtc = Get-MegUalUtcDay -Day $End -End -Now $Now
+    " -StartDate $(Format-MegLiteral $startUtc) -EndDate $(Format-MegLiteral $endUtc)"
+}
+
 function Get-CmdletOwnFlag {
     param([string]$Cmdlet)
 
@@ -2782,7 +2833,18 @@ function Get-CmdletOwnFlag {
             if ($controls.txtUalClassicTargetEvents.Text) { [void]$sb.Append(" -TargetEventsPerWindow $(ConvertTo-MegUalResultLimit ($controls.txtUalClassicTargetEvents.Text))") }
             if ($controls.cbUalClassicAuditDataOnly.IsChecked) { [void]$sb.Append(' -AuditDataOnly') }
         }
+        'Get-OAuthPermissionsGraph' {
+            if ($controls.cbOAuthDelegated.IsChecked) { [void]$sb.Append(' -DelegatedPermissions') }
+            if ($controls.cbOAuthApplication.IsChecked) { [void]$sb.Append(' -ApplicationPermissions') }
+        }
+        'Get-AdminAuditLog' {
+            if ($controls.txtAdminAuditInterval.Text) { [void]$sb.Append(" -Interval $(ConvertTo-MegUalInterval $controls.txtAdminAuditInterval.Text)") }
+        }
+        'Get-MailboxAuditLog' {
+            if ($controls.txtMailboxAuditInterval.Text) { [void]$sb.Append(" -Interval $(ConvertTo-MegUalInterval $controls.txtMailboxAuditInterval.Text)") }
+        }
         'Get-Email' {
+            [void]$sb.Append((Get-MegSelectedOutputFlag -Value $controls.cmbEmailOutput.SelectedItem.Content -Allowed @('eml','txt')))
             $imid = Format-InternetMessageId $controls.txtEmailInternetMessageId.Text
             if ($imid)                                    { [void]$sb.Append(" -InternetMessageId $(Format-MegLiteral $imid)") }
             if ($controls.txtEmailInputFile.Text)         { [void]$sb.Append(" -inputFile $(Format-MegLiteral ($controls.txtEmailInputFile.Text))") }
@@ -2798,11 +2860,13 @@ function Get-CmdletOwnFlag {
             if ($imid) { [void]$sb.Append(" -InternetMessageId $(Format-MegLiteral $imid)") }
         }
         'Get-Sessions' {
+            [void]$sb.Append((Get-MegSelectedOutputFlag -Value $controls.cmbMailItemsOutput.SelectedItem.Content -Allowed @('Yes','No')))
             # Module compares -IP with -eq against ClientIPAddress: single IP only
             $ips = Split-MultiValue $controls.txtMailItemsIp.Text
             if ($ips.Count -gt 0) { [void]$sb.Append(" -IP $(Format-MegLiteral ($ips[0]))") }
         }
         'Get-MessageIDs' {
+            [void]$sb.Append((Get-MegSelectedOutputFlag -Value $controls.cmbMailItemsOutput.SelectedItem.Content -Allowed @('Yes','No')))
             $ips = Split-MultiValue $controls.txtMailItemsIp.Text
             if ($ips.Count -gt 0)                    { [void]$sb.Append(" -IP $(Format-MegLiteral ($ips[0]))") }
             if ($controls.txtMailItemsSessions.Text) { [void]$sb.Append(" -Sessions $(Format-MegLiteral ($controls.txtMailItemsSessions.Text))") }
@@ -3074,6 +3138,43 @@ function Get-CommandText {
         $warns += "Get-Sessions/Get-MessageIDs -IP accepts a single IP only; using the first ($($mailItemIps[0]))."
     }
 
+    $mailItemsDateTail = ''
+    $auditLogsDateTail = ''
+    if ($exoSelected -contains 'Get-Sessions' -or $exoSelected -contains 'Get-MessageIDs') {
+        $mailStart = $controls.dpMailItemsStart.SelectedDate
+        $mailEnd = $controls.dpMailItemsEnd.SelectedDate
+        if (-not $mailStart -or -not $mailEnd) { $errs += 'Mail Items Accessed: both start and end dates are required.' }
+        else {
+            try { $mailItemsDateTail = Get-MegCollectionDateTail -Start $mailStart -End $mailEnd -Now $nowUtc }
+            catch { $errs += 'Mail Items Accessed: select ordered UTC dates no later than today.' }
+        }
+        $warns += 'Mail Items Accessed upstream searches are limited to 5000 records per search; validate completeness separately.'
+        if ($exoSelected -contains 'Get-MessageIDs' -and $userList.Count -gt 0) { $warns += 'Get-MessageIDs does not accept UserIds; use the IP or session filters for that command.' }
+    }
+    if ($exoSelected -contains 'Get-AdminAuditLog' -or $exoSelected -contains 'Get-MailboxAuditLog') {
+        $auditStart = $controls.dpAuditLogsStart.SelectedDate
+        $auditEnd = $controls.dpAuditLogsEnd.SelectedDate
+        if ($auditStart -or $auditEnd) {
+            if (-not $auditStart -or -not $auditEnd) { $errs += 'Exchange audit logs: enter both dates or leave both blank.' }
+            else {
+                try { $auditLogsDateTail = Get-MegCollectionDateTail -Start $auditStart -End $auditEnd -Now $nowUtc }
+                catch { $errs += 'Exchange audit logs: select ordered UTC dates no later than today.' }
+            }
+        }
+        foreach ($auditInput in @(@{Cmd='Get-AdminAuditLog';Value=$controls.txtAdminAuditInterval.Text},@{Cmd='Get-MailboxAuditLog';Value=$controls.txtMailboxAuditInterval.Text})) {
+            if ($exoSelected -contains $auditInput.Cmd -and $auditInput.Value) {
+                try { $null = ConvertTo-MegUalInterval $auditInput.Value }
+                catch { $errs += "$($auditInput.Cmd): interval must be decimal minutes between 0.1 and 525600." }
+            }
+        }
+    }
+    $selectedOutput = $controls.cmbGlobalOutput.SelectedItem.Content
+    foreach ($selectedCmd in @($graphSelected) + @($exoSelected)) {
+        if ($selectedOutput -and $script:cmdletUnsupportedOutputs[$selectedCmd] -contains $selectedOutput) {
+            $warns += "$selectedCmd does not support $selectedOutput; using module default output."
+        }
+    }
+
     $maxEventsRaw = $controls.txtUalMaxEvents.Text.Trim()
     if ($graphUal -and $controls.cbUalSplitFiles.IsChecked -and $maxEventsRaw) {
         $maxEventsVal = 0
@@ -3168,6 +3269,8 @@ function Get-CommandText {
             $own = Get-CmdletOwnFlag -Cmdlet $cmd
             $caps = $script:cmdletCapabilities[$cmd]
             $dateTail = if ($cmd -eq 'Get-UAL') { Get-MegUalDateTail -Range $ualRange }
+            elseif ($cmd -in 'Get-Sessions','Get-MessageIDs') { $mailItemsDateTail }
+            elseif ($cmd -in 'Get-AdminAuditLog','Get-MailboxAuditLog') { $auditLogsDateTail }
             elseif ($cmd -eq 'Get-MessageTraceLog' -and $userList.Count -gt 0) {
                 ' -StartDate (Get-Date).AddDays(-90) -EndDate (Get-Date)'
             } else { '' }
